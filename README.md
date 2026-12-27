@@ -3,8 +3,8 @@
 **See where your money goes, without typing anything in.** Millim reads the SMS your bank already sends you and keeps an
 exact record of your spending. It's for people in Egypt who bank with **CIB** and have an **iPhone**.
 
-It runs on your own free Cloudflare account. There's no company behind it, no sign-up and no shared server: your data is
-in your account, and nobody else can see it.
+It runs on your own free Cloudflare account. There's no company behind it and no shared server: your data is in your
+account, and nobody else can see it.
 
 <p>
   <img src="docs/images/overview.png" width="24%" alt="Overview: spent so far this month, against a usual month">
