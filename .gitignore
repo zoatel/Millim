@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars
+# never commit your own messages, statements or database
+data/
+statement/
+backup/
+*.db
+*.jsonl
+*.csv
+*.pdf

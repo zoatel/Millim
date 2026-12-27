@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Millim</title>
+  <meta name="theme-color" content="#f2f4f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Millim">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <script>try{['token','config','theme','private'].forEach(function(k){var o=localStorage.getItem('mon.'+k);if(o===null)return;if(localStorage.getItem('millim.'+k)===null)localStorage.setItem('millim.'+k,o);localStorage.removeItem('mon.'+k)})}catch(e){}/* ^ keys from before the app was renamed */try{var t=localStorage.getItem('millim.theme'),r=document.documentElement;if(t==='light'||t==='dark'){r.dataset.theme=t;document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content=t==='dark'?'#0b0b0c':'#f2f4f7'})}if(localStorage.getItem('millim.private')==='1')r.classList.add('private')}catch(e){}</script>
+  <script>/* A sign-in code in the address (#/pair/…): the Home Screen app must open at this very address, so use the manifest without a start address. Once that app is signed in, it opens at the Overview. */
+  if(/^#\/pair\//.test(location.hash)){document.querySelector('link[rel=manifest]').href='/manifest-here.webmanifest';try{if((navigator.standalone===true||matchMedia('(display-mode: standalone)').matches)&&localStorage.getItem('millim.token'))history.replaceState(null,'','#/')}catch(e){}}</script>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <noscript>Millim needs JavaScript.</noscript>
+</body>
+</html>
