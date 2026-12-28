@@ -5,7 +5,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { ChevronRight, X } from 'lucide-preact';
 import { allLoaded, api, clearToken, type Summary } from '../api.ts';
-import { cairoToday, dayShort, money, shortDate, time, whole } from '../format.ts';
+import { cairoToday, dayShort, money, MONTHS, shortDate, time, whole } from '../format.ts';
 import { ask, ErrorLine, Fold, Seg, Sheet, Skeleton, toast, useApi } from '../ui.tsx';
 import { canAddHome, startAddHome } from '../device.ts';
 import { ConnectPhone, closesOn, cycleFrom, DaySelect, DigitChips, ordinal } from '../setupParts.tsx';
@@ -211,10 +211,11 @@ function BankSheet({ c, onClose, onSaved }: { c: AppConfig; onClose: () => void;
   );
 }
 
-function AccountSheet({ c, id, onClose, onSaved }: { c: AppConfig; id: string; onClose: () => void; onSaved: () => void }) {
+export function AccountSheet({ c, id, onClose, onSaved }: { c: AppConfig; id: string; onClose: () => void; onSaved: () => void }) {
   const a0 = c.accounts.find(a => a.id === id)!;
   const [a, setA] = useState<Account>({ ...a0, numbers: [...a0.numbers] });
   const [typing, setTyping] = useState(false);
+  const [fee, setFee] = useState(a0.yearlyFee ? String(a0.yearlyFee.amount) : '');
   const { busy, err, run } = useSave(onSaved);
   const taken = c.accounts.filter(x => x.id !== id).flatMap(x => x.numbers);
   const clash = a.numbers.find(n => taken.includes(n));
@@ -231,7 +232,7 @@ function AccountSheet({ c, id, onClose, onSaved }: { c: AppConfig; id: string; o
         <span class="hint">{isCredit ? 'The last 4 digits on the card.' : 'Your debit card and your account number often end differently: add both.'}</span>
         {clash && <span class="error-line">••{clash} is already on your other account.</span>}
       </div>
-      <label class="field"><span>Name in lists</span><input class="control" value={a.short} onInput={e => setA({ ...a, short: (e.target as HTMLInputElement).value })} /></label>
+      <label class="field"><span>{isCredit ? 'Card name' : 'Name in lists'}</span><input class="control" value={a.short} onInput={e => setA({ ...a, short: (e.target as HTMLInputElement).value })} /></label>
       {isCredit && <>
         <label class="field"><span>Credit limit</span>
           <span class="amount-input"><input class="control num" inputMode="decimal" value={a.creditLimit ? whole(a.creditLimit) : ''} onInput={e => { const v = Number((e.target as HTMLInputElement).value.replace(/[^\d.]/g, '')); setA({ ...a, creditLimit: v > 0 ? v : undefined }); }} /><span class="unit">{cur()}</span></span></label>
@@ -240,6 +241,14 @@ function AccountSheet({ c, id, onClose, onSaved }: { c: AppConfig; id: string; o
           <DaySelect label="Payment due on" value={a.dueDay} onChange={d => setA({ ...a, dueDay: d })} />
         </div>
         <p class="hint">From your card statement: the day it closes each month, and the day the payment is due.</p>
+        <fieldset class="field"><legend>Automatic payment</legend>
+          <Seg label="Automatic payment" value={a.autopay ?? 'off'} options={[{ id: 'off', name: 'Off' }, { id: 'minimum', name: 'Minimum' }, { id: 'full', name: 'Full' }]} onChange={v => setA({ ...a, autopay: v === 'off' ? undefined : v })} />
+          <span class="hint">{a.autopay === 'full' ? 'The bank takes the whole bill on the due day.' : a.autopay === 'minimum' ? 'The bank takes the minimum on the due day. The rest is yours to pay.' : 'You pay the bill yourself.'}</span>
+        </fieldset>
+        <div class="field-row">
+          <label class="field"><span>Yearly fee</span><input class="control num" inputMode="decimal" placeholder="None" value={fee} onInput={e => { const t = (e.target as HTMLInputElement).value, v = Number(t.replace(/[^\d.]/g, '')); setFee(t); setA({ ...a, yearlyFee: v > 0 ? { amount: v, month: a.yearlyFee?.month ?? 1 } : undefined }); }} /></label>
+          {a.yearlyFee && <label class="field"><span>On the statement of</span><select class="control" value={a.yearlyFee.month} onChange={e => setA({ ...a, yearlyFee: { ...a.yearlyFee!, month: Number((e.target as HTMLSelectElement).value) } })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></label>}
+        </div>
       </>}
       {err && <p class="error-line">{err}</p>}
     </Sheet>

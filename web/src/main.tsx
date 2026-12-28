@@ -1,13 +1,14 @@
 // Millim web app: shell, routes, sign-in.
 import { Fragment, render } from 'preact';
 import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
-import { ChartColumn, ChevronLeft, ChevronRight, Ellipsis, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
+import { ChartColumn, CreditCard, ChevronLeft, ChevronRight, Ellipsis, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
 import { allLoaded, api, getToken, setToken, type Summary } from './api.ts';
 import { go, useRoute } from './nav.ts';
 import { useApi } from './ui.tsx';
 import { cairoToday, MONTHS } from './format.ts';
 import { Overview } from './screens/Overview.tsx';
 import { Activity } from './screens/Activity.tsx';
+import { Card } from './screens/Card.tsx';
 import { Review } from './screens/Review.tsx';
 import { People } from './screens/People.tsx';
 import { History } from './screens/History.tsx';
@@ -20,7 +21,7 @@ import { Settings } from './screens/Settings.tsx';
 import { applyPrefs } from './prefs.ts';
 import { canAddHome } from './device.ts';
 import { AddHome } from './setupParts.tsx';
-import { config, isSetUp, useConfig, type AppConfig } from '../../src/config.ts';
+import { config, hasCard, isSetUp, useConfig, type AppConfig } from '../../src/config.ts';
 import { Setup, SignIn } from './screens/Setup.tsx';
 
 // Sidebar groups; the phone's tab bar shows the first four and "More".
@@ -29,6 +30,7 @@ const NAV = [
   { path: '/activity', name: 'Activity', icon: List, group: '' },
   { path: '/review', name: 'Review', icon: Inbox, group: '' },
   { path: '/budgets', name: 'Budgets', icon: Gauge, group: '' },
+  { path: '/card', name: 'Credit card', icon: CreditCard, group: 'Your money' },
   { path: '/subscriptions', name: 'Subscriptions', icon: Repeat, group: 'Your money' },
   { path: '/investments', name: 'Investments', icon: TrendingUp, group: 'Your money' },
   { path: '/people', name: 'People', icon: UsersRound, group: 'Records' },
@@ -37,13 +39,15 @@ const NAV = [
   { path: '/statements', name: 'Statements', icon: FileText, group: 'Records' },
   { path: '/settings', name: 'Settings', icon: Gear, group: 'App' },
 ];
+/** The screens this setup has: no credit card, no Credit card screen. */
+const screens = () => NAV.filter(n => n.path !== '/card' || hasCard());
 const TABS = [...NAV.slice(0, 4), { path: '/more', name: 'More', icon: Ellipsis, group: '' }];
 
-const HINTS: Record<string, string> = { '/subscriptions': 'What repeats every month', '/investments': 'What your shares are worth', '/people': 'Friends, family and new names', '/places': 'Shop names and categories',
+const HINTS: Record<string, string> = { '/card': "What's due, and your installments", '/subscriptions': 'What repeats every month', '/investments': 'What your shares are worth', '/people': 'Friends, family and new names', '/places': 'Shop names and categories',
   '/history': 'Every month side by side', '/statements': "Add the bank's PDFs", '/settings': 'Salary, accounts, theme' };
-const TINT: Record<string, number> = { '/subscriptions': 255, '/investments': 152, '/people': 14, '/places': 40, '/history': 212, '/statements': 190 };
+const TINT: Record<string, number> = { '/card': 268, '/subscriptions': 255, '/investments': 152, '/people': 14, '/places': 40, '/history': 212, '/statements': 190 };
 function More() {
-  const groups = [NAV.slice(4, 6), NAV.slice(6, 10), NAV.slice(10)];
+  const groups = ['Your money', 'Records', 'App'].map(g => screens().filter(n => n.group === g));
   return (
     <div class="screen narrow">
       <header class="title-row"><h1>More</h1></header>
@@ -86,6 +90,7 @@ function App() {
     : base === '/settings' ? <Settings key={k} start={arg} onChange={refreshCount} />
     : base === '/history' ? <History go={go} />
     : base === '/budgets' ? <Budgets onChange={refreshCount} />
+    : base === '/card' && hasCard() ? <Card key={k} start={arg && decodeURIComponent(arg)} />
     : base === '/subscriptions' ? <Subscriptions />
     : base === '/investments' ? <Investments onChange={refreshCount} />
     : base === '/statements' ? <Statements onDone={refreshCount} />
@@ -104,9 +109,9 @@ function App() {
       <aside class="sidebar">
         <a class="brand" href="#/"><Mark /><span><b>Millim</b><span class="scope">{config().bank} · personal</span></span></a>
         <nav aria-label="Main">
-          {NAV.map((n, i) => (
+          {screens().map((n, i, all) => (
             <Fragment key={n.path}>
-              {n.group && n.group !== NAV[i - 1]?.group && <span class="nav-group">{n.group}</span>}
+              {n.group && n.group !== all[i - 1]?.group && <span class="nav-group">{n.group}</span>}
               <a href={`#${n.path}`} class={`nav-item${n === active ? ' active' : ''}`} aria-current={n === active ? 'page' : undefined}>
                 <n.icon size={16} strokeWidth={1.6} aria-hidden="true" /><span>{n.name}</span>
                 {n.path === '/review' && !!reviewCount && <span class="nav-count num" aria-label={`${reviewCount} to review`}>{reviewCount}</span>}

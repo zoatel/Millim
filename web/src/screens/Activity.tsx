@@ -1,7 +1,8 @@
 // Activity — "Where did this month's money go?" Every entry, grouped by day, editable.
 import { cur } from '../format.ts';
 import { useMemo, useState } from 'preact/hooks';
-import { useKept } from '../nav.ts';
+import { go, useKept } from '../nav.ts';
+import { idOf } from '../../../src/config.ts';
 import { Check, ChevronLeft, ChevronRight, List, ListFilter, Search, X } from 'lucide-preact';
 import { api, type Entry, type EntryGroup, type History } from '../api.ts';
 import { readable, accountLabel, cairoToday, dayLabel, money, monthName, SHORT, time, whole, MINUS } from '../format.ts';
@@ -161,6 +162,26 @@ export function placeNames(e: Entry): string[] {
  * transaction from it (a place rule); otherwise to this entry only (an edit the server applies on every read).
  */
 export function EditEntry({ entry: e, fee = 0, onClose, onSaved, onTrack, onGroup }: { entry: Entry; fee?: number; onClose: () => void; onSaved: () => void; onTrack?: () => void; onGroup?: () => void }) {
+  if (e.id?.startsWith('inst-')) return <InstallmentEntry entry={e} onClose={onClose} />;
+  return <EditPayment entry={e} fee={fee} onClose={onClose} onSaved={onSaved} onTrack={onTrack} onGroup={onGroup} />;
+}
+
+/** One installment of a purchase that's counted month by month: it's changed where the installments are. */
+function InstallmentEntry({ entry: e, onClose }: { entry: Entry; onClose: () => void }) {
+  return (
+    <Sheet title="Installment" onClose={onClose}>
+      <div class="entry-top">
+        <Tile category={e.category} lg />
+        <Amount value={e.amount} type={e.type} big />
+        <p class="name">{e.merchant}</p>
+        <p class="sub">{e.note} · {dayLabel(e.date.slice(0, 10), cairoToday())}</p>
+      </div>
+      <button class="btn full" onClick={() => { onClose(); go('/card'); }}>See your installments</button>
+    </Sheet>
+  );
+}
+
+function EditPayment({ entry: e, fee = 0, onClose, onSaved, onTrack, onGroup }: { entry: Entry; fee?: number; onClose: () => void; onSaved: () => void; onTrack?: () => void; onGroup?: () => void }) {
   const place = isPlace(e);
   const [everywhere, setEverywhere] = useState(place);
   const choices = e.type === 'income' ? INCOME_CHOICES : CATEGORY_CHOICES;
@@ -220,6 +241,7 @@ export function EditEntry({ entry: e, fee = 0, onClose, onSaved, onTrack, onGrou
         {e.note && <p class="sub wrap">{readable(e.note)}</p>}
         {e.source === 'inferred' && <p class="sub wrap">The bank sent no message for this. It comes from the change in your balance.</p>}
         {onTrack && !e.group && e.type === 'expense' && e.amount > 0 && <button class="btn full" onClick={onTrack}>Track it as a subscription</button>}
+        {e.account === idOf('credit') && e.type === 'expense' && e.amount >= 300 && e.source !== 'fee' && <button class="btn full" onClick={() => { onClose(); go(`/card/${encodeURIComponent(`${e.date}|${e.amount}`)}`); }}>Paid in installments</button>}
         <button class="btn full" onClick={() => save(true)} disabled={busy}>Undo my changes to it</button>
       </Fold>
       {err && <p class="error-line">{err}</p>}

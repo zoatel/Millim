@@ -11,14 +11,6 @@ import { canAddHome, startAddHome } from '../device.ts';
 import { Pace } from '../pace.tsx';
 import { EditEntry, feesOf } from './Activity.tsx';
 
-/** "10th": the day the card's statement closes, the day before its cycle starts (from the app's setup). */
-function closingDay() {
-  const start = config().accounts.find(a => a.kind === 'credit')?.cycleStartDay;
-  if (!start) return '';
-  const d = start === 1 ? 31 : start - 1, th = d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th';
-  return `${d}${th}`;
-}
-
 /** Ahead or behind, today or on an earlier day of the month. */
 function status(s: Summary, day: number | null) {
   if (s.missing) return { tone: '', words: `${shortDate(s.missing.from)} to ${shortDate(s.missing.to)} isn't here yet. Add the statements for those days when they're out.` };
@@ -32,7 +24,7 @@ function status(s: Summary, day: number | null) {
 
 export function Overview({ go }: { go: (path: string) => void }) {
   const { data: s, error, reload } = useApi<Summary>('summary');
-  const [open, setOpen] = useState<'card' | 'owed' | 'counted' | null>(null);
+  const [open, setOpen] = useState<'owed' | 'counted' | null>(null);
   const [day, setDay] = useState<number | null>(null); // the day under your finger on the chart
   const [editing, setEditing] = useState<{ entry: Entry; fee: number } | null>(null);
 
@@ -77,8 +69,8 @@ export function Overview({ go }: { go: (path: string) => void }) {
           <ul class="rows">
             <MoneyRow icon={<Landmark size={18} strokeWidth={1.8} />} hue={212} name="Current account" sub={s.accounts.current.fromStatement ? `Statement, ${shortDate(s.accounts.current.at!)}` : ''}
               value={s.accounts.current.at ? `${s.accounts.current.balance < 0 ? MINUS : ''}${money(s.accounts.current.balance)}` : '—'} onClick={() => go('/activity')} />
-            {hasCard() && <MoneyRow icon={<CreditCard size={18} strokeWidth={1.8} />} hue={268} name="Credit card" value={credit.at ? `${credit.owed > 0 ? MINUS : ''}${money(credit.owed)}` : '—'} onClick={() => setOpen('card')}
-              sub={credit.fromStatement ? `Statement, ${shortDate(credit.at!)}` : statement && !statement.paid ? `${whole(statement.amount)} due ${shortDate(statement.due)}` : ''} />}
+            {hasCard() && <MoneyRow icon={<CreditCard size={18} strokeWidth={1.8} />} hue={268} name="Credit card" value={credit.at ? `${credit.owed > 0 ? MINUS : ''}${money(credit.owed)}` : '—'} onClick={() => go('/card')}
+              sub={credit.fromStatement ? `Statement, ${shortDate(credit.at!)}` : statement && !statement.paid ? `${whole(statement.unpaid)} due ${shortDate(statement.due)}` : ''} />}
             {s.investments.positions.length > 0 && <MoneyRow icon={<TrendingUp size={18} strokeWidth={1.8} />} hue={152} name="Investments" sub={`${signed(s.investments.pl, whole)} since you bought`} value={money(s.investments.value)} onClick={() => go('/investments')} />}
             {owes && <MoneyRow icon={<HandCoins size={18} strokeWidth={1.8} />} hue={28} name={cap(owedBy())} sub={h.dueNow > 0 ? `${whole(h.dueNow)} of it now` : h.later > 0 ? 'Nothing due now' : 'All paid back'} value={money(h.dueNow + h.later)} onClick={() => setOpen('owed')} />}
           </ul>
@@ -124,7 +116,6 @@ export function Overview({ go }: { go: (path: string) => void }) {
         </section>
       </div>
 
-      {open === 'card' && <CardSheet s={s} onClose={() => setOpen(null)} />}
       {open === 'owed' && <OwedSheet s={s} onClose={() => setOpen(null)} onChange={() => { reload(); dispatchEvent(new Event('millim:refresh')); }} />}
       {editing && <EditEntry entry={editing.entry} fee={editing.fee} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
       {open === 'counted' && <CountedSheet s={s} onClose={() => setOpen(null)} />}
@@ -139,23 +130,6 @@ function MoneyRow({ icon, hue, name, sub, value, onClick }: { icon: ComponentChi
       <span class="tx-main"><span class="name">{name}</span>{sub && <span class="sub num">{sub}</span>}</span>
       <span class="num amount">{value}</span>
     </button></li>
-  );
-}
-
-function CardSheet({ s, onClose }: { s: Summary; onClose: () => void }) {
-  const credit = s.accounts.credit, st = credit.statement;
-  return (
-    <Sheet title="Credit card" onClose={onClose}>
-      <div><p class="label">You owe</p><Figure value={credit.owed} unit={cur()} /></div>
-      <dl class="kv">
-        {st && <div><dt>{st.paid ? 'Last statement' : `Last statement, due ${shortDate(st.due)}`}</dt><dd class="num">{money(st.amount)}{st.paid && <span class="pill ok">Paid</span>}</dd></div>}
-        {st && !st.paid && <div><dt>Minimum payment</dt><dd class="num">{money(st.minimumDue)}</dd></div>}
-        <div><dt>Bought since then</dt><dd class="num">{money(credit.currentCycle)}</dd></div>
-        {credit.installmentsLeft > 0 && <div><dt>Installments still to come</dt><dd class="num">{money(credit.installmentsLeft)}</dd></div>}
-        <div><dt>Left to spend</dt><dd class="num">{money(credit.available)}</dd></div>
-      </dl>
-      {closingDay() && <p class="hint">Your statement closes on the {closingDay()} of each month.</p>}
-    </Sheet>
   );
 }
 

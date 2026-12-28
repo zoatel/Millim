@@ -1,4 +1,5 @@
 // API client. The token is pasted once and kept in this browser only (localStorage).
+import type { NextBill, Plan } from '../../src/ledger/installments.ts';
 const KEY = 'millim.token';
 export const getToken = () => localStorage.getItem(KEY);
 export const setToken = (t: string) => localStorage.setItem(KEY, t.replace(/^Bearer\s+/i, '').trim());
@@ -9,7 +10,7 @@ export class ApiError extends Error { constructor(public status: number, message
 // ---------- what was loaded before ----------
 // A screen shows what it had last time at once, and the fresh numbers replace it when they arrive.
 // The Overview is also kept on this device between launches (and removed when you sign out).
-const LAST = 'millim.last', SHAPE = 1; // raise SHAPE when Summary changes shape, so an old copy is never drawn by new code
+const LAST = 'millim.last', SHAPE = 2; // raise SHAPE when Summary changes shape, so an old copy is never drawn by new code
 const seen = new Map<string, unknown>();
 const coming = new Map<string, Promise<unknown>>();
 const listeners = new Set<(path: string) => void>();
@@ -88,13 +89,20 @@ export interface Summary {
   accounts: {
     current: { balance: number; at?: string; fromStatement?: boolean };
     credit: { owed: number; available: number; installmentsLeft: number; currentCycle: number; at?: string; fromStatement?: boolean;
-      statement?: { month: string; amount: number; minimumDue: number; due: string; at: string; paid: boolean } };
+      statement?: { month: string; amount: number; minimumDue: number; due: string; at: string; paid: boolean; unpaid: number } };
   };
   household: { dueNow: number; later: number; open: { date: string; merchant: string; left: number }[]; cash?: { id: string; date: string; amount: number; note?: string; items?: { date: string; merchant: string }[]; deposit?: { date: string; time?: string; amount: number } }[]; who?: string; enabled?: boolean };
   widget?: { showOwed: boolean; incomeInRecent: boolean };
   investments: { value: number; cost: number; pl: number; positions: { symbol: string; shares: number; avgCost: number; price?: number; value?: number; pl?: number; plPct?: number }[] };
   netWorth: number; review: number;
   recent: Pick<Entry, 'date' | 'amount' | 'type' | 'merchant' | 'category' | 'needsReview'>[];
+}
+/** The Credit card screen. */
+export type CardPlan = Plan;
+export interface CardPurchase { id: string; date: string; amount: number; merchant: string; category: string; group?: string }
+export interface CardData {
+  owed: number; available: number; limit: number; at?: string; fromStatement?: boolean; installmentsLeft: number; currentCycle: number; latest: string;
+  statement?: NonNullable<Summary['accounts']['credit']['statement']>; plans: CardPlan[]; check?: { month: string; difference: number }; next: NextBill;
 }
 export interface MonthRow { incomplete?: boolean; month: string; spent: number; oneOff: number; grouped?: number; household: number; income: Record<string, number>; categories: Record<string, number> }
 export interface History { updatedAt: string; typical: number; average: number; usual: Record<string, number>; months: MonthRow[] }

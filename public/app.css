@@ -749,6 +749,12 @@ input[role="switch"]:checked { background: var(--switch-on, #2f9e62); } input[ro
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
 
+/* ---------- credit card ---------- */
+.quiet-row.strong { gap: 12px; color: var(--text); } .quiet-row.strong svg { flex: none; color: var(--muted); }
+button.tied { width: 100%; margin: 4px 0 8px; color: inherit; text-align: left; cursor: pointer; } button.tied:disabled { cursor: default; } button.tied .name, button.tied .sub { white-space: normal; } button.tied svg { flex: none; color: var(--muted); }
+.cat.static { cursor: default; }
+.cat-plan .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cat-plan .cat-line .num { flex: none; }
+
 /* ---------- naming places, one at a time ---------- */
 .name-places { display: flex; flex-direction: column; gap: 16px; }
 .share { display: flex; flex-direction: column; gap: 8px; padding: 0 2px; } .share .bar i { transition: width 320ms var(--ease); }

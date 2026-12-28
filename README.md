@@ -19,7 +19,8 @@ account, and nobody else can see it.
 - **Your history from day one.** Add your CIB statements and Millim checks every line against the bank's own totals.
 - **The charges the bank doesn't text you about:** fees, interest, your salary, the card bill.
 - **Fair numbers.** What friends pay back isn't income, and moving money between your accounts isn't spending.
-- Also: budgets, subscriptions, installments, shares on the Egyptian Exchange, and a widget.
+- A credit card page: what to pay and by when, the next bill so far, and your installments, checked against the statement.
+- Also: budgets, subscriptions, shares on the Egyptian Exchange, and a widget.
 
 ## Set it up
 

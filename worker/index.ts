@@ -29,6 +29,9 @@
  *   POST /api/household/cash { amount, items?, deposit?, note? } · DELETE ?id=…   ← the household paid you back in cash
  *   GET  /api/household/deposits                          ← recent cash deposits a payback can be linked to
  *   GET  /api/groups · POST /api/groups { id?, name, spending, category?, entries: [{ date, amount }] } · DELETE ?id=…   ← grouped one-offs
+ *   GET  /api/card                                        ← the credit card: what's due, the next bill so far, installments
+ *   GET  /api/card/purchases                              ← card payments an installment plan can belong to
+ *   POST /api/card/plans { id?, merchant, total, months, monthly, first, purchase?, replaces?, paidOff?, spread? } · DELETE ?id=…   ← your installments
  *   GET  /api/config · POST /api/config { bank?, timeZone?, accounts? }   ← your bank, time zone and accounts (Settings → Accounts)
  *   GET  /api/settings · POST /api/settings { salary?, oneOffThreshold? }    ← your money rules + the app's status
  *   POST /api/pair · GET /api/pair                        ← a one-time code to sign in another device { code, until } · is it still unused { open }
@@ -48,7 +51,8 @@ import { undoFixes, undoGroups, applyGroups, applyOverrides, applyPeople, applyP
 import { computeStats, STATS_VERSION, type Stats } from '../src/live/stats.ts';
 import { detectSubscriptions, trackCharges } from '../src/ledger/subscriptions.ts';
 import { applyCashDeposits, type CashPayback } from '../src/ledger/household.ts';
-import { CATEGORIES, withoutCodes } from '../src/categorize/merchants.ts';
+import { applySpread, monthsBetween, statementOf, type ManualPlan } from '../src/ledger/installments.ts';
+import { categorize, CATEGORIES, withoutCodes } from '../src/categorize/merchants.ts';
 import { samePlaces } from '../src/ledger/similar.ts';
 import { fxOf } from '../src/ledger/fees.ts';
 import { accountOf } from '../src/ledger/accounts.ts';
@@ -189,7 +193,7 @@ const putKv = (env: Env, key: string, value: unknown) =>
 // summary and history are cached; anything that changes the ledger drops both
 const dropCache = (env: Env) => env.DB.prepare("DELETE FROM kv WHERE key LIKE 'cache:%'").run();
 // Bump when a cached shape changes, so a deploy never serves an old shape.
-const CACHE_VERSION = 10;
+const CACHE_VERSION = 11;
 async function cached<T>(env: Env, key: string, fresh: (v: T) => boolean, build: () => Promise<T>): Promise<T> {
   const row = await env.DB.prepare('SELECT value FROM kv WHERE key = ?').bind(key).first<{ value: string }>();
   if (row) { const v = JSON.parse(row.value) as T & { v?: number }; if (v.v === CACHE_VERSION && fresh(v)) return v; }
@@ -213,18 +217,36 @@ function refresh(entries: Entry[], rules: Rules): Entry[] {
   applyCashDeposits(entries, rules.householdCash);
   return entries;
 }
-async function frozenEntries(env: Env, rules: Rules, month?: string): Promise<Entry[]> {
+async function frozenEntries(env: Env, state: LiveState, month?: string): Promise<Entry[]> {
   const q = month ? env.DB.prepare('SELECT data FROM frozen_entries WHERE month = ?').bind(month) : env.DB.prepare('SELECT data FROM frozen_entries');
-  return refresh((await q.all<{ data: string }>()).results.map(r => JSON.parse(r.data) as Entry), rules);
+  const entries = refresh((await q.all<{ data: string }>()).results.map(r => JSON.parse(r.data) as Entry), state.rules);
+  const until = state.coverage[idOf('credit')];                 // installments spread over closed months; later ones are in the live window
+  if (until) applySpread(entries, state.rules.installments, statementOf(until), day => day <= until && (!month || day.startsWith(month)));
+  return entries;
 }
-
-async function loadLive(env: Env, state: LiveState): Promise<LiveResult> {
+async function loadLive(env: Env, state: LiveState, spread = true): Promise<LiveResult> {
   const { results } = await env.DB.prepare('SELECT id, received_at, parsed, consumed FROM sms WHERE received_at >= ? ORDER BY received_at')
     .bind(windowStart(state.coverage)).all<{ id: string; received_at: string; parsed: string; consumed: number }>();
   const window: WindowSms[] = results.map(r => ({ id: r.id, receivedAt: r.received_at, parsed: JSON.parse(r.parsed), consumed: r.consumed === 1 }));
-  const live = computeLive(window, state);
+  const live = computeLive(window, state, cairo());
   applyCashDeposits(live.entries, state.rules.householdCash);   // a cash payback you deposited splits that deposit
+  const until = state.coverage[idOf('credit')] ?? '';
+  if (spread && state.rules.installments?.some(p => p.spread)) {
+    applySpread(live.entries, state.rules.installments, live.card.latest, day => day > until);
+    live.entries.sort((a, b) => a.date.localeCompare(b.date));
+  }
   return live;
+}
+
+/** Card payments an installment plan can belong to, newest first: on one day, of these amounts, or the last couple of hundred. */
+async function cardPurchases(env: Env, state: LiveState, { day, amounts }: { day?: string; amounts?: number[] } = {}): Promise<Pick<Entry, 'id' | 'date' | 'amount' | 'merchant' | 'category' | 'group'>[]> {
+  const card = idOf('credit'), fits = (e: Entry) => (day ? e.date.startsWith(day) : amounts ? amounts.some(a => Math.abs(a - e.amount) < 0.01) : e.amount >= 300);
+  const [where, args]: [string, (string | number)[]] = day ? ['substr(date, 1, 10) = ?', [day]] : amounts ? [`amount IN (${amounts.map(() => '?').join(', ')})`, amounts] : ['amount >= 300', []];
+  const [frozen, live] = await Promise.all([env.DB.prepare(`SELECT data FROM frozen_entries WHERE account = ? AND ${where} ORDER BY date DESC LIMIT 200`).bind(card, ...args).all<{ data: string }>(), loadLive(env, state, false)]);
+  return [...refresh(frozen.results.map(r => JSON.parse(r.data) as Entry), state.rules), ...live.entries]
+    .filter(e => e.account === card && e.type === 'expense' && e.amount > 0 && e.source !== 'fee' && e.source !== 'inferred' && e.category !== 'Bank Fees' && fits(e))
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map(e => ({ id: e.id, date: e.date, amount: e.amount, merchant: e.merchant, category: e.category, ...(e.group ? { group: e.group } : {}) }));
 }
 
 // your month's spending: not household, not foreign currency, and not anything you grouped and kept out
@@ -233,7 +255,7 @@ const incomeKind = (c: string) => (c === 'Salary' || c === 'Extra work' ? 'work'
 
 /** Rebuild the "usual month" figures after a change to people or edits. */
 async function recomputeStats(env: Env, state: LiveState): Promise<Stats> {
-  const all = await frozenEntries(env, state.rules);
+  const all = await frozenEntries(env, state);
   const stats = computeStats(all.map(e => ({ month: e.date.slice(0, 7), type: e.type, category: e.category, amount: e.amount, oneOff: !!e.oneOff })), state.coverage, state.incomplete);
   await putKv(env, 'stats', stats);
   return stats;
@@ -250,7 +272,7 @@ async function usual(env: Env, state: LiveState): Promise<Stats> {
 async function summary(env: Env, state: LiveState, live: LiveResult) {
   const now = cairo(), month = now.slice(0, 7);
   const [stats, holdings, frozen, budgets] = await Promise.all([usual(env, state), getKv<Holdings>(env, 'holdings'),
-    frozenEntries(env, state.rules, month), getKvOr<Budgets>(env, 'budgets', { categories: {} })]);
+    frozenEntries(env, state, month), getKvOr<Budgets>(env, 'budgets', { categories: {} })]);
   const rows = [...frozen, ...live.entries.filter(e => e.date.startsWith(month))];
   const day = Number(now.slice(8, 10)), days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
 
@@ -314,7 +336,7 @@ const getSummary = (env: Env, state: LiveState) =>
 // ---------- history (every month) ----------
 
 async function history(env: Env, state: LiveState) {
-  const [frozen, live, stats] = await Promise.all([frozenEntries(env, state.rules), loadLive(env, state), usual(env, state)]);
+  const [frozen, live, stats] = await Promise.all([frozenEntries(env, state), loadLive(env, state), usual(env, state)]);
   const months = new Map<string, { month: string; spent: number; oneOff: number; grouped: number; household: number; income: Record<string, number>; categories: Record<string, number> }>();
   for (const e of [...frozen, ...live.entries]) {
     if ((e.currency ?? cur()) !== cur() || e.type === 'transfer') continue;
@@ -447,7 +469,7 @@ async function weekly(env: Env, state: LiveState) {
   const s = await getSummary(env, state);
   const today = cairo().slice(0, 10), from = new Date(Date.parse(today) - 6 * 864e5).toISOString().slice(0, 10);
   const months = [...new Set([from.slice(0, 7), today.slice(0, 7)])];
-  const [live, ...frozen] = await Promise.all([loadLive(env, state), ...months.map(m => frozenEntries(env, state.rules, m))]);
+  const [live, ...frozen] = await Promise.all([loadLive(env, state), ...months.map(m => frozenEntries(env, state, m))]);
   const week = [...frozen.flat(), ...live.entries].filter(e => e.date.slice(0, 10) >= from && e.date.slice(0, 10) <= today && isPersonal(e));
   const spent = week.reduce((t, e) => t + e.amount, 0);
   const usualWeek = (s.target * 7) / 30.44;
@@ -571,7 +593,7 @@ export default {
       if (route === 'GET /api/entries') {
         const month = url.searchParams.get('month') ?? cairo().slice(0, 7);
         if (!/^\d{4}-\d{2}$/.test(month)) return json({ error: 'month must be YYYY-MM' }, 400);
-        const [frozen, live] = await Promise.all([frozenEntries(env, state.rules, month), loadLive(env, state)]);
+        const [frozen, live] = await Promise.all([frozenEntries(env, state, month), loadLive(env, state)]);
         const entries = [...frozen, ...live.entries.filter(e => e.date.startsWith(month))].sort((a, b) => b.date.localeCompare(a.date));
         return json({ month, entries });
       }
@@ -606,7 +628,7 @@ export default {
       if (route === 'GET /api/household/deposits') {
         // cash you put into the account in the last 60 days, with what's still free to link to a payback
         const since = new Date(Date.parse(cairo().slice(0, 10)) - 60 * 864e5).toISOString().slice(0, 10);
-        const [frozen, live] = await Promise.all([frozenEntries(env, state.rules), loadLive(env, state)]);
+        const [frozen, live] = await Promise.all([frozenEntries(env, state), loadLive(env, state)]);
         const all = [...frozen, ...live.entries];
         // a deposit already linked to a payback is shown split: `amount` is what you deposited (how it's found again), `free` what's left of it
         const linked = (e: Entry) => all.filter(x => x.id.startsWith(`${e.id}-pb-`)).reduce((t, x) => t + x.amount, 0);
@@ -668,6 +690,65 @@ export default {
         return json({ ok: true, groups, usualMonth: stats.typical });
       }
 
+      if (route === 'GET /api/card') {
+        const live = await loadLive(env, state), id = idOf('credit'), b = live.balances[id];
+        // the bank's plans carry the shop as the bank writes it: show the payment's own name, or your name for the place
+        const theirs = live.card.plans.filter(p => !p.id);
+        const bought = theirs.length ? await cardPurchases(env, state, { amounts: theirs.map(p => p.total) }) : [];
+        const named = live.card.plans.map(p => {
+          if (p.id) return p;
+          const same = bought.filter(x => Math.abs(x.amount - p.total) < 0.01 && Math.abs(monthsBetween(statementOf(x.date), p.first)) <= 1);
+          if (same.length === 1) return { ...p, merchant: same[0].merchant, category: same[0].category };
+          const c = categorize(p.merchant), e = { merchant: c.name, category: c.category, raw: p.merchant, amount: p.total, type: 'expense', source: 'sms' } as Entry;
+          applyPlaces([e], state.rules);
+          return { ...p, merchant: e.merchant, category: e.category };
+        });
+        return json({ ...live.credit, limit: accountById(id)?.creditLimit ?? 0, at: b?.at, ...(b?.fromStatement ? { fromStatement: true } : {}), ...live.card, plans: named });
+      }
+
+      if (route === 'GET /api/card/purchases') return json({ purchases: await cardPurchases(env, state) });
+
+      if (route === 'POST /api/card/plans' || route === 'DELETE /api/card/plans') {
+        const before = state.rules.installments ?? [];
+        let installments: ManualPlan[], id = url.searchParams.get('id') ?? '';
+        if (route === 'DELETE /api/card/plans') {
+          if (!before.some(p => p.id === id)) return json({ error: 'no such installment plan' }, 404);
+          installments = before.filter(p => p.id !== id);
+        } else {
+          const b = await req.json<Partial<ManualPlan>>();
+          const merchant = String(b?.merchant ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+          const total = r2(Number(b?.total)), months = Number(b?.months), monthly = r2(Number(b?.monthly)), first = String(b?.first ?? '');
+          if (!merchant || !(total > 0) || !(monthly > 0) || !Number.isInteger(months) || months < 2 || months > 60 || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(first))
+            return json({ error: 'a name, the price, 2 to 60 months, the monthly amount and the first statement are required' }, 400);
+          if (monthly * months < total - 1) return json({ error: `${months} × ${egp(monthly)} is less than the price` }, 400);
+          if (monthly > total) return json({ error: "a month can't be more than the price" }, 400);
+          const old = before.find(p => p.id === b.id);
+          const paidOff = b.paidOff && /^\d{4}-\d{2}-\d{2}$/.test(b.paidOff) && b.paidOff <= cairo().slice(0, 10) ? b.paidOff : undefined;
+          // the payment it belongs to: a real one, on the card, and no other plan's
+          let purchase: ManualPlan['purchase'], category: string | undefined;
+          if (b.purchase) {
+            const day = String(b.purchase.date).slice(0, 10), time = b.purchase.time ?? (/T\d{2}:\d{2}/.test(b.purchase.date) ? b.purchase.date.slice(11, 16) : undefined);
+            const same = (await cardPurchases(env, state, { day })).filter(e => Math.abs(e.amount - Number(b.purchase!.amount)) < 0.01);
+            const e = same.find(x => time && x.date.slice(11, 16) === time) ?? same[0];
+            if (!e) return json({ error: "that payment isn't on your credit card" }, 400);
+            purchase = { date: day, ...(e.date.length > 10 ? { time: e.date.slice(11, 16) } : {}), amount: e.amount };
+            if (before.some(p => p.id !== old?.id && p.purchase && p.purchase.date === purchase!.date && p.purchase.time === purchase!.time && Math.abs(p.purchase.amount - e.amount) < 0.01)) return json({ error: 'that payment already has installments' }, 409);
+            category = e.category;
+            if (b.spread && (e.category === 'Household' || e.group)) return json({ error: "that payment isn't in your monthly spending, so there's nothing to spread" }, 400);
+          }
+          if (b.spread && !purchase) return json({ error: 'choose the payment first' }, 400);
+          id = old?.id ?? (await hash(merchant + total + Date.now())).slice(0, 10);
+          const plan: ManualPlan = { id, merchant, total, months, monthly, first, ...(purchase ? { purchase, category } : {}), ...(b.replaces ? { replaces: String(b.replaces).slice(0, 120) } : {}),
+            ...(paidOff ? { paidOff } : {}), ...(b.spread ? { spread: true } : {}) };
+          installments = old ? before.map(p => (p === old ? plan : p)) : [...before, plan];
+        }
+        const next = { ...state, rules: { ...state.rules, installments } };
+        await putKv(env, 'state', next);
+        if (Object.keys(state.coverage).length && [...before, ...installments].some(p => p.spread)) await recomputeStats(env, next); // it moves money between closed months
+        await dropCache(env);
+        return json({ ok: true, id });
+      }
+
       if (route === 'GET /api/config') return json(config());
 
       if (route === 'POST /api/config') {
@@ -683,7 +764,9 @@ export default {
           const numbers = (Array.isArray(x.numbers) ? x.numbers : []).map(n => String(n).replace(/\D/g, '')).filter(n => n.length === 4);
           const day = (v: unknown) => (Number(v) >= 1 && Number(v) <= 31 ? Math.round(Number(v)) : undefined);
           return { ...a, name: String(x.name ?? a.name).trim().slice(0, 60) || a.name, short: String(x.short ?? a.short).trim().slice(0, 20) || a.short, numbers,
-            ...(a.kind === 'credit' ? { creditLimit: Number(x.creditLimit) > 0 ? r2(Number(x.creditLimit)) : a.creditLimit, cycleStartDay: day(x.cycleStartDay) ?? a.cycleStartDay, dueDay: day(x.dueDay) ?? a.dueDay } : {}) };
+            ...(a.kind === 'credit' ? { creditLimit: Number(x.creditLimit) > 0 ? r2(Number(x.creditLimit)) : a.creditLimit, cycleStartDay: day(x.cycleStartDay) ?? a.cycleStartDay, dueDay: day(x.dueDay) ?? a.dueDay,
+              autopay: x.autopay === 'full' || x.autopay === 'minimum' ? x.autopay : undefined,
+              yearlyFee: Number(x.yearlyFee?.amount) > 0 && Number(x.yearlyFee?.month) >= 1 && Number(x.yearlyFee?.month) <= 12 ? { amount: r2(Number(x.yearlyFee!.amount)), month: Math.round(Number(x.yearlyFee!.month)) } : undefined } : {}) };
         });
         const taken = accounts.flatMap(a => a.numbers);
         if (new Set(taken).size !== taken.length) return json({ error: 'the same last 4 digits are on two accounts' }, 400);
@@ -794,8 +877,8 @@ export default {
         type Charges = Record<string, ReturnType<typeof trackCharges>>;
         // found ones and the charges of the ones you tied to a transaction: recomputed once a day, or when anything changes
         const found = await cached(env, 'cache:subs', (v: { updatedAt: string }) => v.updatedAt.slice(0, 10) === today, async () => {
-          const [frozen, live] = await Promise.all([frozenEntries(env, state.rules), loadLive(env, state)]);
-          const all = [...frozen, ...live.entries];
+          const [frozen, live] = await Promise.all([frozenEntries(env, state), loadLive(env, state)]);
+          const all = [...frozen, ...live.entries].filter(e => !e.id.startsWith('inst-'));   // an installment isn't a subscription
           const tracked: Charges = {};
           // a charge in the days nobody told us about isn't a missed one: judge as of the last day we know, until a month of messages is in
           const gap = missingDays(state), known = gap && Date.parse(today) - Date.parse(gap.to) < 35 * 864e5 ? new Date(Date.parse(gap.from) - 864e5).toISOString().slice(0, 10) : null;
@@ -882,7 +965,8 @@ export default {
           ...b.frozenChunks.map(c => env.DB.prepare(insert).bind(c)),
           env.DB.prepare('UPDATE sms SET consumed = CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END').bind(JSON.stringify(b.consumed)),
           env.DB.prepare(upsert).bind('state', JSON.stringify(next)),
-          env.DB.prepare(upsert).bind('stats', JSON.stringify(b.stats)),
+          // (with installments counted month by month, the usual month is worked out again here, on the next read)
+          env.DB.prepare(upsert).bind('stats', JSON.stringify(state.rules.installments?.some(p => p.spread) ? { ...b.stats, v: 0 } : b.stats)),
           // a long history has dozens of statements: several go in each write
           ...pack(statements).map(list => env.DB.prepare(`INSERT INTO kv (key, value) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?) WHERE true
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`).bind(JSON.stringify(list))),
@@ -914,7 +998,7 @@ export default {
       if (route === 'GET /api/places') {
         const today = cairo().slice(0, 10);
         return json(await cached(env, 'cache:places', (v: { updatedAt: string }) => v.updatedAt.slice(0, 10) === today, async () => {
-          const [frozen, live] = await Promise.all([frozenEntries(env, state.rules), loadLive(env, state)]);
+          const [frozen, live] = await Promise.all([frozenEntries(env, state), loadLive(env, state)]);
           const rules = new Map((state.rules.places ?? []).map(r => [r.label, r]));
           const groups = new Map<string, { said: Map<string, number>; category: string; count: number; spent: number; last: string; names: Set<string>; raw: Set<string> }>();
           for (const e of [...frozen, ...live.entries]) {

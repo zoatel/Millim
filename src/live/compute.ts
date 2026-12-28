@@ -13,10 +13,11 @@ import type { Rules } from '../ledger/rules.ts';
 import type { HouseholdCarry, HouseholdResult } from '../ledger/household.ts';
 import { accountOfKind } from '../ledger/accounts.ts';
 import { inUse } from '../config.ts';
+import { cardPlans, firstOf, latestStatement, nextBill, type BankPlan, type CardPlans, type NextBill } from '../ledger/installments.ts';
 
 export const WINDOW_OVERLAP_DAYS = 14;
 
-export interface CreditPlan { merchant: string; total: number; monthly: number; months: number; billed: number; remaining: number }
+export type CreditPlan = BankPlan;
 export interface LastStatement { month: string; amount: number; minimumDue: number; due: string; at: string; settled?: boolean } // settled: you said it was already paid when you set up
 
 export interface LiveState {
@@ -38,7 +39,9 @@ export interface LiveResult {
   entries: Entry[];                     // live entries only (not in frozen months)
   balances: Record<string, { value: number; at: string; fromStatement?: boolean }>; // fromStatement: the last statement's figure, nothing newer is known
   household: HouseholdResult;
-  credit: { owed: number; available: number; statement?: LastStatement & { paid: boolean }; installmentsLeft: number; currentCycle: number };
+  // statement.unpaid: what's still to pay of it, after any part you've paid. currentCycle: bought since it closed
+  credit: { owed: number; available: number; statement?: LastStatement & { paid: boolean; unpaid: number }; installmentsLeft: number; currentCycle: number };
+  card: Pick<CardPlans, 'plans' | 'check'> & { latest: string; next: NextBill };
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -65,7 +68,7 @@ export function windowStart(coverage: Record<string, string>): string {
   return new Date(Date.parse(first) - WINDOW_OVERLAP_DAYS * 864e5).toISOString().slice(0, 10);
 }
 
-export function computeLive(window: WindowSms[], state: LiveState): LiveResult {
+export function computeLive(window: WindowSms[], state: LiveState, today = window.at(-1)?.receivedAt ?? new Date().toISOString()): LiveResult {
   const start = windowStart(state.coverage);
   const policy: Policy = { ...POLICY, ...state.policy };
   const book = buildBook(window, state.anchors.filter(a => a.at >= start), policy);
@@ -89,26 +92,30 @@ export function computeLive(window: WindowSms[], state: LiveState): LiveResult {
   const fin = finalize(entries, state.rules, policy, { carry: state.carry, billings: newStatements.map(s => s.at), cash: state.rules.householdCash ?? [] });
 
   // credit card position
-  const plans = state.creditPlans.map(p => ({ ...p }));
-  for (const p of plans) for (let k = 0; k < newStatements.length && p.billed < p.months; k++) {
-    p.billed++;
-    p.remaining = r2(p.remaining - (p.billed === p.months ? p.remaining : p.monthly));
-  }
-  const installmentsLeft = r2(plans.reduce((t, p) => t + p.remaining, 0));
   const st = newStatements.at(-1) ?? state.lastStatement;
   const balances: LiveResult['balances'] = { ...book.balances };
   for (const [id, c] of Object.entries(state.closing ?? {})) balances[id] ??= { value: id === credit.id && st?.settled ? r2(c.value - st.amount) : c.value, at: c.at, fromStatement: true };
   const owed = balances[credit.id]?.value ?? 0;
   const paidSince = st ? book.entries.filter(e => e.account === credit.id && e.type === 'transfer' && e.date.slice(0, 10) >= st.at).reduce((t, e) => t + e.amount, 0) : 0;
-  const statement = st && { ...st, paid: !!st.settled || paidSince >= st.amount - 1 };
+  const paid = !!st && (!!st.settled || paidSince >= st.amount - 1);
+  const statement = st && { ...st, paid, unpaid: paid ? 0 : r2(st.amount - paidSince) };
+
+  // installments: the bank's, the ones it texted about since, and yours
+  const last = state.lastStatement, closing = state.closing?.[credit.id]?.value;
+  const latest = latestStatement(st?.month, today);
+  const { plans, check, installmentsLeft, monthlyAt } = cardPlans({
+    bank: state.creditPlans, mine: state.rules.installments, latest,
+    messages: window.filter(s => s.parsed.kind === 'installment_plan').map(s => ({ merchant: s.parsed.merchant!, total: s.parsed.amount!, monthly: Number(s.parsed.extra!.monthly),
+      months: Number(s.parsed.extra!.months), first: firstOf(s.parsed.extra!.firstDue as string | undefined, s.receivedAt) })),
+    base: last && { month: last.month, waiting: closing !== undefined ? Math.max(0, r2(closing - last.amount)) : r2(state.creditPlans.reduce((t, p) => t + p.remaining, 0)) },
+  });
+  const currentCycle = Math.max(0, r2(owed - (statement?.unpaid ?? 0) - installmentsLeft));
 
   return {
     entries,
     balances,
     household: fin.household,
-    credit: {
-      owed, available: r2((credit.creditLimit ?? 0) - owed), statement, installmentsLeft,
-      currentCycle: Math.max(0, r2(owed - (statement && !statement.paid ? statement.amount : 0) - installmentsLeft)),
-    },
+    credit: { owed, available: r2((credit.creditLimit ?? 0) - owed), statement, installmentsLeft, currentCycle },
+    card: { plans, check, latest, next: nextBill(st?.month, today, currentCycle, monthlyAt) },
   };
 }

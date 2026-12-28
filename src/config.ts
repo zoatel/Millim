@@ -15,6 +15,8 @@ export interface Account {
   creditLimit?: number;          // credit cards
   cycleStartDay?: number;        // credit cards: the day the statement cycle starts (it closes the day before)
   dueDay?: number;               // credit cards: the day the statement is due
+  autopay?: 'full' | 'minimum';  // credit cards: what the bank takes by itself on the due day (unset: you pay it)
+  yearlyFee?: { amount: number; month: number };   // credit cards: the card's fee, and the month it's charged (1 to 12)
 }
 /**
  * Someone else uses your card for shared shopping (e.g. a parent buys family groceries with it) and pays you back.

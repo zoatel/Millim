@@ -18,6 +18,7 @@ import { computeStats, lastFullMonth, type Stats } from '../live/stats.ts';
 import { categorize } from '../categorize/merchants.ts';
 import { nextMonth } from '../statements/read.ts';
 import { POLICY, type Policy } from '../ledger/policy.ts';
+import { dueOn, firstOf } from '../ledger/installments.ts';
 
 /** Every statement line ever imported: current-account lines by month, credit card statements by month. */
 export interface StatementStore { debit: Record<string, DebitTxn[]>; credit: Record<string, CreditStatement> }
@@ -106,10 +107,10 @@ export function freeze({ sms, statements, rules, anchors, policy: settings }: Fr
   const householdPlans: { total: number; monthly: number; months: number; billedOn: string[] }[] = [];
   for (const s of sms.filter(s => s.parsed.kind === 'installment_plan')) {
     const x = s.parsed.extra!;
-    const [d, m, y] = String(x.firstDue).split('/');
-    const on = billed.filter(st => st.dueDate >= `${y}-${m}-${d}`).map(st => announced(st.month));
-    const total = s.parsed.amount!, monthly = Number(x.monthly), months = Number(x.months);
-    creditPlans.push({ merchant: s.parsed.merchant!, total, monthly, months, billed: on.length, remaining: r2(total - monthly * on.length) });
+    const total = s.parsed.amount!, monthly = Number(x.monthly), months = Number(x.months), first = firstOf(x.firstDue as string | undefined, s.receivedAt);
+    const [d, m, y] = String(x.firstDue ?? '').split('/'), from = y ? `${y}-${m}-${d}` : dueOn(first);
+    const on = billed.filter(st => st.dueDate >= from).map(st => announced(st.month)).slice(0, months);   // a finished plan stays finished
+    creditPlans.push({ merchant: s.parsed.merchant!, total, monthly, months, billed: on.length, remaining: on.length === months ? 0 : r2(total - monthly * on.length), first });
     householdPlans.push({ total, monthly, months, billedOn: on });
   }
 

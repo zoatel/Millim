@@ -78,6 +78,20 @@ try {
   ok('several places named at once', r.j.places === 2 && (await at('The canteen'))?.count === 2 && (await at('Bakery'))?.count === 2, r);
   await call('POST', 'places', { label: 'Test Copy Canteen 2', names: ['Test Copy Canteen 2'], exact: true }); ok('one number kept apart', (await at('The canteen'))?.count === 1 && !!(await at('Test Copy Canteen 2')));
   r = await call('POST', 'places', { places: [{ label: 'X', names: ['X'], category: 'Nonsense' }] }); ok('a wrong category is refused', r.status === 400, r);
+  // a credit card added later, with a purchase in installments
+  r = await call('GET', 'card'); ok('no card yet: the card screen has nothing, and says so without failing', r.status === 200 && r.j.plans.length === 0 && r.j.owed === 0, r);
+  await call('POST', 'config', { accounts: [{ id: 'credit', numbers: ['3333'], creditLimit: 50000, cycleStartDay: 11, dueDay: 5, autopay: 'minimum', yearlyFee: { amount: 300, month: 4 } }] });
+  const cfg = (await call('GET', 'config')).j.accounts.find((a: any) => a.id === 'credit'); ok('card details saved', cfg.autopay === 'minimum' && cfg.yearlyFee?.month === 4, cfg);
+  await call('POST', 'sms', { text: `Your credit card ending with#3333 was charged for EGP 6000.00 at TEST SOFAS on ${day.slice(8)}/${day.slice(5, 7)}/${day.slice(2, 4)}  at 10:00. Card available limit is EGP  44000.00. For more details`, receivedAt: `${day}T10:00:00` });
+  const sofa = (await call('GET', 'card/purchases')).j.purchases?.[0]; ok('the purchase can be chosen', sofa?.amount === 6000, sofa);
+  const before = (await call('GET', 'summary')).j.spent, first = (await call('GET', 'card')).j.next.month;
+  const plan = { merchant: 'Sofa', total: 6000, months: 6, monthly: 1000, first, purchase: sofa && { date: sofa.date, amount: 6000 } };
+  const id = (await call('POST', 'card/plans', plan)).j.id; r = await call('GET', 'card');
+  ok('installments: only the first one is on the next bill', r.j.plans?.[0]?.left === 6000 && r.j.next.installments === 1000 && r.j.next.purchases === 0 && r.j.owed === 6000, r.j);
+  ok('...and all of it still counts this month', (await call('GET', 'summary')).j.spent === before);
+  await call('POST', 'card/plans', { ...plan, id, spread: true }); ok('...unless it is counted month by month', (await call('GET', 'summary')).j.spent === before - 6000);
+  r = await call('POST', 'card/plans', { ...plan, monthly: 900 }); ok('installments that add up to less than the price are refused', r.status === 400, r);
+  await call('DELETE', `card/plans?id=${id}`); ok('removed: everything is as before', (await call('GET', 'summary')).j.spent === before && (await call('GET', 'card')).j.plans.length === 0);
   r = await call('POST', 'setup', { password: PASSWORD }); ok('a second device gets its own token', r.j.token && r.j.token !== token, r); r = await call('GET', 'config'); ok('the first token still works', r.status === 200, r);
   for (let i = 0; i < 5; i++) r = await call('POST', 'setup', { password: `guess${i}` }); r = await call('POST', 'setup', { password: PASSWORD }); ok('five wrong passwords lock it', r.status === 429, r);
   r = await call('GET', 'config'); ok('...but signed-in devices keep working', r.status === 200, r);

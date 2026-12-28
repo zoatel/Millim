@@ -1,6 +1,7 @@
 /** Personal rules (people, one-off labels). Stored in D1 (`state.rules`), editable from the web app. */
 import type { Entry } from './build.ts';
 import type { CashPayback } from './household.ts';
+import type { ManualPlan } from './installments.ts';
 import { categorize, cleanMerchant, tidyName } from '../categorize/merchants.ts';
 
 export interface PersonRule {
@@ -60,7 +61,7 @@ export interface EntryGroup {
   entries: { date: string; time?: string; amount: number }[];
 }
 
-export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[]; apart?: string[] } // apart: places you said are not the same (similar.ts)
+export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[]; installments?: ManualPlan[]; apart?: string[] } // apart: places you said are not the same (similar.ts)
 
 export const NO_RULES: Rules = { people: [], overrides: [], places: [] };
 
