@@ -2,39 +2,46 @@
 // transaction from it, past and future (closed months too). Several names can be merged into one place.
 import { cur } from '../format.ts';
 import { useState } from 'preact/hooks';
-import { useKept } from '../nav.ts';
+import { go, useKept } from '../nav.ts';
 import { ChevronRight, Search, X } from 'lucide-preact';
-import { api, type Place } from '../api.ts';
+import { api, type Place, type PlaceList } from '../api.ts';
+import { NamePlaces, PLACE_CATEGORIES, toName } from '../namePlaces.tsx';
+import { withoutCodes } from '../../../src/categorize/merchants.ts';
+import { norm, normExact, placePattern } from '../../../src/ledger/rules.ts';
 import { SHORT, whole } from '../format.ts';
 import { CatField, EmptyLine, ErrorLine, Fold, Rows, Sheet, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
-import { CATEGORY_CHOICES } from '../categories.ts';
+
+export const NameScreen = () => (
+  <div class="screen narrow">
+    <header class="title-row"><div><h1>Name your places</h1><p class="subline">Every payment there changes, past and future.</p></div></header>
+    <NamePlaces done="Done" onDone={() => (history.length > 1 ? history.back() : go('/places'))} />
+  </div>
+);
 
 export function Places() {
-  const { data, error, loading, reload } = useApi<{ places: Place[] }>('places');
+  const { data, error, loading, reload } = useApi<PlaceList>('places');
   const [query, setQuery] = useKept('query', '');
-  const [filter, setFilter] = useKept<'all' | 'uncategorized'>('filter', 'all');
   const [editing, setEditing] = useState<Place | null>(null);
   const all = data?.places ?? [];
   const q = query.trim().toLowerCase();
-  const list = all.filter(p => (filter === 'all' || p.category === 'Uncategorized')
-    && (!q || [p.name, ...p.names, ...p.raw].some(n => n.toLowerCase().includes(q)))).sort((a, b) => b.spent - a.spent);
-  const uncategorized = all.filter(p => p.category === 'Uncategorized').length;
+  const list = all.filter(p => (!q || [p.name, ...p.names, ...p.raw].some(n => n.toLowerCase().includes(q)))).sort((a, b) => b.spent - a.spent);
+  const todo = toName(data ?? undefined);
 
   return (
     <div class="screen narrow">
       <header class="title-row">
         <div><h1>Places</h1><p class="subline">Rename a place once, and it changes everywhere.</p></div>
       </header>
-      {uncategorized > 0 && filter === 'all' && !q && <button class="card notice" onClick={() => setFilter('uncategorized')}><span class="dot warn" /><span class="grow">{uncategorized} {uncategorized === 1 ? 'place needs' : 'places need'} a category</span><ChevronRight size={16} aria-hidden="true" /></button>}
+      {todo.places + todo.same > 0 && !q && <button class="card notice" onClick={() => go('/places/name')}><span class="dot warn" /><span class="grow">{todo.places > 0
+        ? `${todo.places} ${todo.places === 1 ? 'place needs' : 'places need'} a category` : 'Some names may be the same place'}</span><ChevronRight size={18} aria-hidden="true" /></button>}
       <div class="toolbar">
         <label class="search"><Search size={17} aria-hidden="true" /><input type="search" placeholder="Search" aria-label="Search a place or how the bank writes it" value={query} onInput={e => setQuery((e.target as HTMLInputElement).value)} /></label>
-        {filter === 'uncategorized' && <div class="chips"><button class="chip on" onClick={() => setFilter('all')}>Needs a category<X size={14} aria-hidden="true" /></button></div>}
       </div>
       {error && <ErrorLine error={error} retry={reload} />}
       <section class="card">
         {loading && !data && <SkeletonRows n={8} />}
         {data && !list.length && <EmptyLine>{q ? 'No place matches.' : 'Nothing here yet.'}</EmptyLine>}
-        <Rows key={`${q}${filter}`} items={list} first={q ? 40 : 10} noun="places">{p => (
+        <Rows key={q} items={list} first={q ? 40 : 10} noun="places">{p => (
           <li key={p.name}>
             <button class="tx" onClick={() => setEditing(p)}>
               <Tile category={p.category} />
@@ -54,6 +61,8 @@ function PlaceSheet({ place, others, onClose, onSaved }: { place: Place; others:
   const [category, setCategory] = useState(place.rule?.category ?? '');
   const [names, setNames] = useState<string[]>(place.rule?.match ?? place.names);
   const [merged, setMerged] = useState<string[]>([]);
+  const [patterns, setPatterns] = useState<string[]>(place.rule?.patterns ?? []);
+  const [words, setWords] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const run = async (f: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await f(); onSaved(); } catch (x) { setErr(String((x as Error).message)); setBusy(false); } };
@@ -63,8 +72,17 @@ function PlaceSheet({ place, others, onClose, onSaved }: { place: Place; others:
     setMerged([...merged, o.name]);
     setNames([...names, ...(o.rule?.match ?? o.names).filter(n => !names.includes(n))]);
   };
-  const changed = label.trim() !== place.name || category !== (place.rule?.category ?? '') || merged.length > 0 || names.join('|') !== (place.rule?.match ?? place.names).join('|');
-  const save = () => run(() => api('places', { body: { previousLabel: place.rule?.label, label: label.trim(), names, category: category || null } }));
+  // "guc mensa" → any name with these words in this order, whatever is around or between them
+  const typed = words.trim().split(/\s+/).map(w => w.replace(/[^\p{L}*]/gu, '')).filter(Boolean), pattern = norm(typed.join('')).length >= 4 ? `*${typed.join('*').toUpperCase()}*` : '';
+  const caught = (p: string, named = false) => { const re = placePattern(p); return others.filter(o => !!o.rule === named && !merged.includes(o.name) && [o.name, ...o.names].some(n => re.test(norm(n)))).map(o => o.name); };
+  const readable = (p: string) => p.replace(/\*+/g, ' … ').trim().toLowerCase();
+  const all = pattern ? [...patterns.filter(p => p !== pattern), pattern] : patterns;
+  // names that differ only in their number: one place, unless you say otherwise
+  const numbered = place.rule?.exact ? [] : place.names.filter((n, i) => /\d/.test(n) && place.names.findIndex(x => normExact(x) === normExact(n)) === i), variants = new Set(place.names.map(normExact)).size > 1 ? numbered : [];
+  const shown = names.filter((n, i) => names.findIndex(x => norm(x) === norm(n)) === i);
+  const separate = (n: string) => run(() => api('places', { body: { label: n, names: [n], exact: true, ...(place.category !== 'Uncategorized' && place.category ? { category: place.category } : {}) } }));
+  const changed = all.join('|') !== (place.rule?.patterns ?? []).join('|') || label.trim() !== place.name || category !== (place.rule?.category ?? '') || merged.length > 0 || names.join('|') !== (place.rule?.match ?? place.names).join('|');
+  const save = () => run(() => api('places', { body: { previousLabel: place.rule?.label, label: label.trim(), names, patterns: all, category: category || null } }));
 
   return (
     <Sheet title={place.name} onClose={onClose} footer={<>
@@ -76,20 +94,28 @@ function PlaceSheet({ place, others, onClose, onSaved }: { place: Place; others:
       <p class="meta-line">{place.count} {place.count === 1 ? 'transaction' : 'transactions'}, <span class="num">{whole(place.spent)}</span> {cur()}{place.count === 1 ? '. Changes apply to it and to new ones.' : ' in total. Changes apply to all of them and to new ones.'}</p>
       <label class="field"><span>Name</span><input class="control" value={label} onInput={e => setLabel((e.target as HTMLInputElement).value)} /></label>
       <CatField label="Counts as" value={category} auto={place.rule?.category ? '' : place.category} onChange={setCategory}
-        options={CATEGORY_CHOICES.filter(c => !['Sent via InstaPay', 'Family', 'Wallet top-ups', 'Paid back by friends', 'Household'].includes(c))} />
+        options={PLACE_CATEGORIES} />
       <Fold title="Merge and spellings">
+      {!place.rule?.exact && <div class="field"><span>Also catch names with these words</span>
+        {patterns.length > 0 && <ul class="name-list">{patterns.map(p => <li key={p}><span class="t">{readable(p)}</span><button class="icon-btn" aria-label={`Stop catching ${readable(p)}`} onClick={() => setPatterns(patterns.filter(x => x !== p))}><X size={14} /></button></li>)}</ul>}
+        <input class="control" value={words} placeholder="For example: test bakery" autoCapitalize="off" onInput={e => setWords((e.target as HTMLInputElement).value)} />
+        <span class="hint">{!words.trim() ? 'For a place the bank writes in many ways.' : !pattern ? 'Use at least 4 letters.'
+          : caught(pattern).length ? `Catches ${caught(pattern).slice(0, 6).join(', ')}${caught(pattern).length > 6 ? ` and ${caught(pattern).length - 6} more` : ''}.` : caught(pattern, true).length ? `${caught(pattern, true)[0]} already has a name of its own. To join them, merge it below.` : 'Nothing else has these words yet. New ones will join.'}</span>
+      </div>}
       <div class="field"><span>Names it covers</span>
         <ul class="name-list">
-          {names.map(n => (
-            <li key={n}><span>{n}</span>{names.length > 1 && <button class="icon-btn" aria-label={`Stop covering ${n}`} onClick={() => setNames(names.filter(x => x !== n))}><X size={14} /></button>}</li>
+          {shown.map(n => (
+            <li key={n}><span class="t">{variants.length ? withoutCodes(n) : n}</span>{shown.length > 1 && <button class="icon-btn" aria-label={`Stop covering ${n}`} onClick={() => setNames(names.filter(x => norm(x) !== norm(n)))}><X size={14} /></button>}</li>
           ))}
         </ul>
-        {!!place.rule?.patterns?.length && <p class="hint">Also catches spellings like {place.rule.patterns.map(p => `"${p.replace(/\*/g, '…').trim()}"`).join(', ')}{place.rule.amount ? `, at ${place.rule.amount}` : ''}.</p>}
         <select class="control" value="" onChange={e => merge((e.target as HTMLSelectElement).value)}>
           <option value="">Merge another place into this one…</option>
           {others.filter(o => !merged.includes(o.name)).map(o => <option key={o.name} value={o.name}>{o.name} ({o.count})</option>)}
         </select>
       </div>
+      {variants.length > 0 && <div class="field"><span>Numbers in the name</span>
+        <ul class="name-list">{variants.map(n => <li key={n}><span class="t">{n}</span><button class="link sm" disabled={busy} onClick={() => separate(n)}>Separate</button></li>)}</ul>
+        <span class="hint">They count as one place. Separate one if it's a different shop.</span></div>}
       {place.raw.length > 0 && (
         <div class="field"><span>How the bank writes it</span>
           <ul class="raw-list">{place.raw.map(r => <li key={r}><bdi>{r}</bdi></li>)}</ul>

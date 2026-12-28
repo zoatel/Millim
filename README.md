@@ -45,7 +45,7 @@ A computer makes the first two steps easier.
 ### 2. Add your statements
 
 Enter your password, then choose your statement PDFs, all at once. Millim fills in your accounts from them, and you check
-that they're right. No statements? You can start without them, and add them later.
+that they're right. Then it asks what the places you pay most are, one tap each. No statements? You can start without them, and add them later.
 
 ### 3. Connect your iPhone
 

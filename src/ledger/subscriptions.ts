@@ -26,10 +26,16 @@ const inStep = (gap: number, cadence: 'monthly' | 'yearly') => (cadence === 'mon
 const priceChange = (last: Entry, e: Entry, cadence: 'monthly' | 'yearly') => e.category === 'Subscriptions' && last.category === 'Subscriptions'
   && inStep(days(last.date, e.date), cadence) && e.amount <= last.amount * 3 && e.amount >= last.amount / 3;
 
+/** On schedule with one charge missing in between (a payment that failed, or a statement that wasn't added). */
+const skipped = (gap: number) => gap >= 54 && gap <= 68;
+/** Nearly the same price: a subscription in dollars or euros costs a little more or less every month. */
+const drifted = (a: Entry, b: Entry) => Math.abs(b.amount - a.amount) <= a.amount * (a.category === 'Subscriptions' && b.category === 'Subscriptions' ? 0.15 : 0.04);
+
 /**
  * Recurring = same merchant, same amount (±2%), charged ≥2 times about a month (26–35 days)
  * or a year (350–380 days) apart. Charges refunded within a day (card checks, Uber holds) don't count.
- * A new price on the next due date is still the same subscription.
+ * A new price on the next due date is still the same subscription, and so is one that drifts with the exchange rate.
+ * A known subscription service may miss a month.
  * Places that aren't subscription services (a canteen, phone top-ups) repeat a price by chance: they need three
  * charges, and mostly at that price.
  */
@@ -47,15 +53,39 @@ export function detectSubscriptions(entries: Entry[], now: string): Subscription
 
   const out: Subscription[] = [];
   for (const list of groups.values()) list.sort((a, b) => a.date.localeCompare(b.date));
+  // A price that moves a little every month leaves its charges in different price groups. The ones that aren't on a
+  // schedule by themselves are followed from month to month instead, each time to the nearest price.
+  const place = (key: string) => key.slice(0, key.lastIndexOf('|'));
+  const onSchedule = (l: Entry[]) => {
+    const g = l.slice(1).map((e, i) => days(l[i].date, e.date));
+    return g.length > 0 && (g.every(x => inStep(x, 'yearly')) || (g.some(x => inStep(x, 'monthly')) && g.every(x => inStep(x, 'monthly') || (l[0].category === 'Subscriptions' && skipped(x)))));
+  };
+  const follow = (list: Entry[], from: Entry[]) => {
+    for (;;) {
+      const last = list.at(-1)!, step = (x: (g: number) => boolean) => from.filter(e => x(days(last.date, e.date)) && drifted(last, e)).sort((a, b) => Math.abs(a.amount - last.amount) - Math.abs(b.amount - last.amount))[0];
+      const next = step(g => inStep(g, 'monthly')) ?? (last.category === 'Subscriptions' ? step(skipped) : undefined);
+      if (!next) return;
+      from.splice(from.indexOf(next), 1); list.push(next);
+    }
+  };
+  for (const merchant of new Set([...groups.keys()].map(place))) {
+    const mine = [...groups].filter(([k]) => place(k) === merchant), loose = mine.filter(([, l]) => !onSchedule(l));
+    const rest = loose.flatMap(([, l]) => l).sort((a, b) => a.date.localeCompare(b.date));
+    if (rest.length < 1 || mine.reduce((t, [, l]) => t + l.length, 0) < 2) continue;
+    for (const [k] of loose) groups.delete(k);
+    for (const [, l] of mine) if (onSchedule(l) && !inStep(days(l[0].date, l[1].date), 'yearly')) follow(l, rest);
+    for (let i = 0; rest.length; i++) { const l = [rest.shift()!]; follow(l, rest); groups.set(`${merchant}|#${i}`, l); }
+  }
   const absorbed = new Set<string>();                         // price groups that turned out to be another's new price
   for (const [key, list] of [...groups].sort((a, b) => a[1][0].date.localeCompare(b[1][0].date))) {
     if (list.length < 2 || absorbed.has(key)) continue;
     const gaps = list.slice(1).map((e, i) => days(list[i].date, e.date));
-    const monthly = gaps.every(g => g >= 26 && g <= 35);
-    const yearly = gaps.every(g => g >= 350 && g <= 380);
+    const service = list[0].category === 'Subscriptions';
+    const monthly = gaps.every(g => inStep(g, 'monthly') || (service && skipped(g))) && gaps.some(g => inStep(g, 'monthly'));
+    const yearly = gaps.every(g => inStep(g, 'yearly'));
     if (!monthly && !yearly) continue;
-    const merchant = key.split('|')[0];
-    if (list[0].category !== 'Subscriptions') {
+    const merchant = place(key);
+    if (!service) {
       const there = charges.filter(e => e.merchant === merchant).length;
       if (list.length < 3 || list.length * 2 < there) continue;
     }
@@ -76,7 +106,7 @@ export function detectSubscriptions(entries: Entry[], now: string): Subscription
     // A stopped repeat (e.g. two equal recharges months ago) is only interesting if it was a real subscription.
     if (status === 'stopped' && last.category !== 'Subscriptions') continue;
     out.push({
-      name: key.split('|')[0], amount, cadence: monthly ? 'monthly' : 'yearly',
+      name: merchant, amount, cadence: monthly ? 'monthly' : 'yearly',
       dayOfMonth: Number(last.date.slice(8, 10)), charges: list.length, last: last.date.slice(0, 10), next,
       status,
       hidden: list.every(e => e.source === 'inferred'),

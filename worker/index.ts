@@ -16,6 +16,7 @@
  *   DELETE /api/people?label=…
  *   GET  /api/places                                      ← every place you paid, with its names and your rule
  *   POST /api/places    { label, names? | add?, category?, previousLabel? } · DELETE ?label=…   ← your name for a place, everywhere
+ *   POST /api/places    { places: [the same, …] } · POST /api/places/apart { key }   ← several at once · two places that aren't the same
  *   GET  /api/budgets   · POST /api/budgets { category | "total", amount | null }   ← monthly limits
  *   GET  /api/weekly                                      ← the Sunday summary (for a scheduled Shortcut)
  *   GET  /api/subscriptions                               ← recurring charges (found + added by you), with fees
@@ -43,11 +44,12 @@ import { parseCib } from '../src/parser/cib.ts';
 import { computeLive, missingDays, windowStart, type LiveState, type LiveResult, type WindowSms } from '../src/live/compute.ts';
 import { valuePositions, type Holding, type Price } from '../src/assets/holdings.ts';
 import type { Entry } from '../src/ledger/build.ts';
-import { undoFixes, undoGroups, applyGroups, applyOverrides, applyPeople, applyPlaces, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
-import { computeStats, type Stats } from '../src/live/stats.ts';
+import { undoFixes, undoGroups, applyGroups, applyOverrides, applyPeople, applyPlaces, norm, normExact, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
+import { computeStats, STATS_VERSION, type Stats } from '../src/live/stats.ts';
 import { detectSubscriptions, trackCharges } from '../src/ledger/subscriptions.ts';
 import { applyCashDeposits, type CashPayback } from '../src/ledger/household.ts';
-import { CATEGORIES } from '../src/categorize/merchants.ts';
+import { CATEGORIES, withoutCodes } from '../src/categorize/merchants.ts';
+import { samePlaces } from '../src/ledger/similar.ts';
 import { fxOf } from '../src/ledger/fees.ts';
 import { accountOf } from '../src/ledger/accounts.ts';
 import { isSetUp, accountById, config, cur, hasCard, household, idOf, owedBy, useConfig, type AppConfig } from '../src/config.ts';
@@ -187,7 +189,7 @@ const putKv = (env: Env, key: string, value: unknown) =>
 // summary and history are cached; anything that changes the ledger drops both
 const dropCache = (env: Env) => env.DB.prepare("DELETE FROM kv WHERE key LIKE 'cache:%'").run();
 // Bump when a cached shape changes, so a deploy never serves an old shape.
-const CACHE_VERSION = 9;
+const CACHE_VERSION = 10;
 async function cached<T>(env: Env, key: string, fresh: (v: T) => boolean, build: () => Promise<T>): Promise<T> {
   const row = await env.DB.prepare('SELECT value FROM kv WHERE key = ?').bind(key).first<{ value: string }>();
   if (row) { const v = JSON.parse(row.value) as T & { v?: number }; if (v.v === CACHE_VERSION && fresh(v)) return v; }
@@ -237,11 +239,17 @@ async function recomputeStats(env: Env, state: LiveState): Promise<Stats> {
   return stats;
 }
 
+/** The usual month; worked out again once after an update that knows more places. */
+async function usual(env: Env, state: LiveState): Promise<Stats> {
+  const s = await getKv<Stats>(env, 'stats');
+  return s.v === STATS_VERSION || !Object.keys(state.coverage).length ? s : recomputeStats(env, state);
+}
+
 // ---------- summary (overview + widget) ----------
 
 async function summary(env: Env, state: LiveState, live: LiveResult) {
   const now = cairo(), month = now.slice(0, 7);
-  const [stats, holdings, frozen, budgets] = await Promise.all([getKv<Stats>(env, 'stats'), getKv<Holdings>(env, 'holdings'),
+  const [stats, holdings, frozen, budgets] = await Promise.all([usual(env, state), getKv<Holdings>(env, 'holdings'),
     frozenEntries(env, state.rules, month), getKvOr<Budgets>(env, 'budgets', { categories: {} })]);
   const rows = [...frozen, ...live.entries.filter(e => e.date.startsWith(month))];
   const day = Number(now.slice(8, 10)), days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
@@ -306,7 +314,7 @@ const getSummary = (env: Env, state: LiveState) =>
 // ---------- history (every month) ----------
 
 async function history(env: Env, state: LiveState) {
-  const [frozen, live, stats] = await Promise.all([frozenEntries(env, state.rules), loadLive(env, state), getKv<Stats>(env, 'stats')]);
+  const [frozen, live, stats] = await Promise.all([frozenEntries(env, state.rules), loadLive(env, state), usual(env, state)]);
   const months = new Map<string, { month: string; spent: number; oneOff: number; grouped: number; household: number; income: Record<string, number>; categories: Record<string, number> }>();
   for (const e of [...frozen, ...live.entries]) {
     if ((e.currency ?? cur()) !== cur() || e.type === 'transfer') continue;
@@ -379,6 +387,30 @@ const DERIVED_CATS = new Set(['Household', 'Household payback', 'Paid back by fr
 // a place you paid: not a person, a fee, cash, or money the bank moved by itself
 const NOT_PLACES = new Set(['Sent via InstaPay', 'Received via InstaPay', 'Family', 'Wallet top-ups', 'Paid back by friends', 'Household payback', 'Cash', 'Bank Fees', 'Transfer']);
 const isPlace = (e: Entry) => e.type === 'expense' && !e.counterparty && !e.group && e.merchant !== 'ATM withdrawal' && e.source !== 'fee' && e.source !== 'inferred' && e.source !== 'derived' && !NOT_PLACES.has(e.category);
+interface PlaceChange { label: string; names?: string[]; add?: string; category?: string | null; previousLabel?: string; patterns?: string[]; exact?: boolean; amount?: number | null }
+/** Add or change one place rule. */
+function changePlace(places: PlaceRule[], b: PlaceChange): { places: PlaceRule[]; from: string; to: string } | { error: string } {
+  const label = String(b?.label ?? '').replace(/\s+/g, ' ').trim(), prev = String(b?.previousLabel ?? '').trim();
+  const named = places.find(x => x.label === label), existing = places.find(x => x.label === prev) ?? named, exact = b?.exact ?? existing?.exact ?? false;
+  const joining = named && named.label !== prev ? named : undefined; // you gave it the name of a place you already have: they become one
+  const same = exact ? (x: string, y: string) => normExact(x) === normExact(y) : (x: string, y: string) => sameName(x, y) || normExact(x) === normExact(y);
+  const match: string[] = [];
+  for (const n of b?.names ? asList(b.names) : [...(existing?.match ?? []), ...asList(b?.add)]) if (!match.some(m => same(m, n))) match.push(n);
+  for (const n of joining?.match ?? []) if (!match.some(m => same(m, n))) match.push(n);
+  if (!label || !match.length) return { error: 'label and the names it covers (names, or add) are required' };
+  const category = b.category === undefined ? joining?.category ?? existing?.category : b.category || undefined;
+  if (category && !CATEGORY_SET.has(category)) return { error: `unknown category "${category}"` };
+  // spellings the bank varies, and a fixed amount: kept from the rule unless given
+  const patterns = b.patterns === undefined && !joining ? existing?.patterns : [...new Set([...(joining?.patterns ?? []), ...asList(b.patterns ?? existing?.patterns)])].filter(p => p.length <= 60 && /^[\p{L}\p{N} *.\-]+$/u.test(p) && normExact(p).length >= 3).slice(0, 10);
+  const amount = b.amount === undefined ? existing?.amount : Number(b.amount) > 0 ? r2(Number(b.amount)) : undefined;
+  // a name now covered here leaves any other rule (a place kept apart by its number only takes that number)
+  const next = places.filter(x => x !== existing && x.label !== label)
+    .map(x => (!!x.exact !== exact ? x : { ...x, match: x.match.filter(m => !match.some(n => same(m, n))) })).filter(x => x.match.length);
+  // a rule that changes nothing isn't kept
+  if (exact || !(match.length === 1 && match[0] === label && !category && !patterns?.length))
+    next.push({ label, match, ...(category ? { category } : {}), ...(patterns?.length ? { patterns } : {}), ...(exact ? { exact } : {}), ...(amount ? { amount } : {}) });
+  return { places: next, from: existing?.label ?? '', to: label };
+}
 const asList = (m: unknown) => (Array.isArray(m) ? m : [m]).map(x => String(x ?? '').trim()).filter(Boolean);
 
 // ---------- share prices (TradingView's public scanner; 15-minute delayed) ----------
@@ -737,7 +769,7 @@ export default {
       if (route === 'GET /api/people') return json(await people(env, state));
 
       if (route === 'GET /api/budgets') {
-        const [budgets, stats, s] = await Promise.all([getKvOr<Budgets>(env, 'budgets', { categories: {} }), getKv<Stats>(env, 'stats'), getSummary(env, state)]);
+        const [budgets, stats, s] = await Promise.all([getKvOr<Budgets>(env, 'budgets', { categories: {} }), usual(env, state), getSummary(env, state)]);
         return json({ ...budgets, usual: stats.categories, usualMonth: stats.typical, spent: Object.fromEntries(s.categories.map(c => [c.name, c.amount])), month: s.month, day: s.day, daysInMonth: s.daysInMonth });
       }
 
@@ -884,61 +916,63 @@ export default {
         return json(await cached(env, 'cache:places', (v: { updatedAt: string }) => v.updatedAt.slice(0, 10) === today, async () => {
           const [frozen, live] = await Promise.all([frozenEntries(env, state.rules), loadLive(env, state)]);
           const rules = new Map((state.rules.places ?? []).map(r => [r.label, r]));
-          const groups = new Map<string, { name: string; category: string; count: number; spent: number; last: string; names: Set<string>; raw: Set<string> }>();
+          const groups = new Map<string, { said: Map<string, number>; category: string; count: number; spent: number; last: string; names: Set<string>; raw: Set<string> }>();
           for (const e of [...frozen, ...live.entries]) {
             if (!isPlace(e)) continue;
-            const g = groups.get(e.merchant) ?? { name: e.merchant, category: e.baseCategory ?? (DERIVED_CATS.has(e.category) ? '' : e.category), count: 0, spent: 0, last: '', names: new Set<string>(), raw: new Set<string>() };
-            g.count++; g.spent += e.amount; g.names.add(e.baseName ?? e.merchant);
+            const key = rules.has(e.merchant) ? `=${e.merchant}` : norm(e.merchant) || e.merchant; // spellings with the same letters are one place
+            const g = groups.get(key) ?? { said: new Map<string, number>(), category: e.baseCategory ?? (DERIVED_CATS.has(e.category) ? '' : e.category), count: 0, spent: 0, last: '', names: new Set<string>(), raw: new Set<string>() };
+            g.count++; g.said.set(e.merchant, (g.said.get(e.merchant) ?? 0) + 1); g.spent += e.amount; g.names.add(e.baseName ?? e.merchant);
             if (e.raw && g.raw.size < 8) g.raw.add(e.raw.replace(/\s+/g, ' ').trim());
             if (e.date >= g.last) { g.last = e.date; if (!DERIVED_CATS.has(e.category)) g.category = e.category; }
             if (!g.category && e.category === 'Household') g.category = household().categories[0] ?? 'Groceries'; // only ever bought for the household
-            groups.set(e.merchant, g);
+            groups.set(key, g);
           }
-          const places = [...groups.values()].sort((a, b) => b.count - a.count || b.last.localeCompare(a.last)).map(g => ({
+          // the name seen most, without the numbers when they vary
+          const nameOf = (said: Map<string, number>) => { const [n] = [...said].sort((a, b) => b[1] - a[1])[0]; return new Set([...said.keys()].map(normExact)).size > 1 ? withoutCodes(n) : n; };
+          const places = [...groups.values()].map(g => ({ ...g, name: nameOf(g.said) })).sort((a, b) => b.count - a.count || b.last.localeCompare(a.last)).map(g => ({
             name: g.name, category: g.category, count: g.count, spent: r2(g.spent), last: g.last.slice(0, 10),
             names: [...g.names], raw: [...g.raw], rule: rules.get(g.name) ?? null }));
-          return { updatedAt: cairo(), places };
+          return { updatedAt: cairo(), places, same: samePlaces(places, state.rules.apart) };
         }));
       }
 
       if (route === 'POST /api/places' || route === 'DELETE /api/places') {
-        const places = state.rules.places ?? [];
+        let places = state.rules.places ?? [];
         const prefs = await getKvOr<SubPrefs>(env, 'subscriptions', { added: [], hidden: [] });
-        let next: PlaceRule[], from = '', to = '';
+        const follow = (from: string, to: string) => { // subscriptions tied to the old name follow the place
+          if (!from || from === to || !prefs.added.some(a => a.match === from)) return false;
+          prefs.added = prefs.added.map(a => (a.match === from ? { ...a, match: to } : a)); return true;
+        };
+        let moved = false;
         if (route === 'DELETE /api/places') {
           const label = url.searchParams.get('label') ?? '';
           const r = places.find(x => x.label === label);
           if (!r) return json({ error: `no place rule called "${label}"` }, 404);
-          next = places.filter(x => x !== r); from = label; to = r.match[0];
+          places = places.filter(x => x !== r); moved = follow(label, r.match[0]);
         } else {
-          const b = await req.json<{ label: string; names?: string[]; add?: string; category?: string | null; previousLabel?: string; patterns?: string[]; amount?: number | null }>();
-          const label = String(b?.label ?? '').replace(/\s+/g, ' ').trim(), prev = String(b?.previousLabel ?? '').trim();
-          const existing = places.find(x => x.label === prev) ?? places.find(x => x.label === label);
-          const match: string[] = [];
-          for (const n of b?.names ? asList(b.names) : [...(existing?.match ?? []), ...asList(b?.add)]) if (!match.some(m => sameName(m, n))) match.push(n);
-          if (!label || !match.length) return json({ error: 'label and the names it covers (names, or add) are required' }, 400);
-          const category = b.category === undefined ? existing?.category : b.category || undefined;
-          if (category && !CATEGORY_SET.has(category)) return json({ error: `unknown category "${category}"` }, 400);
-          // spellings the bank varies, and a fixed amount: kept from the rule unless given
-          const patterns = b.patterns === undefined ? existing?.patterns : asList(b.patterns).filter(p => p.length <= 60 && /^[\p{L}\p{N} *.\-]+$/u.test(p)).slice(0, 10);
-          const amount = b.amount === undefined ? existing?.amount : Number(b.amount) > 0 ? r2(Number(b.amount)) : undefined;
-          // a name now covered here leaves any other rule
-          next = places.filter(x => x !== existing && x.label !== label)
-            .map(x => ({ ...x, match: x.match.filter(m => !match.some(n => sameName(m, n))) })).filter(x => x.match.length);
-          // a rule that changes nothing isn't kept
-          if (!(match.length === 1 && match[0] === label && !category && !patterns?.length)) next.push({ label, match, ...(category ? { category } : {}), ...(patterns?.length ? { patterns } : {}), ...(amount ? { amount } : {}) });
-          from = existing?.label ?? ''; to = label;
+          // one place, or several at once ({ places: [...] }): naming many in a row saves them together
+          const b = await req.json<PlaceChange | { places: PlaceChange[] }>(), all = b && 'places' in b ? b.places : [b];
+          if (!Array.isArray(all) || all.length > 100) return json({ error: 'places must be a list of up to 100' }, 400);
+          for (const x of all) {
+            const r = changePlace(places, x);
+            if ('error' in r) return json(r, 400);
+            places = r.places; moved = follow(r.from, r.to) || moved;
+          }
         }
-        // subscriptions tied to the old name follow the place
-        if (from && from !== to && prefs.added.some(a => a.match === from)) {
-          prefs.added = prefs.added.map(a => (a.match === from ? { ...a, match: to } : a));
-          await putKv(env, 'subscriptions', prefs);
-        }
-        const nextState = { ...state, rules: { ...state.rules, places: next } };
+        if (moved) await putKv(env, 'subscriptions', prefs);
+        const nextState = { ...state, rules: { ...state.rules, places } };
         await putKv(env, 'state', nextState);
         const stats = await recomputeStats(env, nextState);
         await dropCache(env);
-        return json({ ok: true, places: next.length, usualMonth: stats.typical });
+        return json({ ok: true, places: places.length, usualMonth: stats.typical });
+      }
+
+      if (route === 'POST /api/places/apart') {              // "No, they're different places": don't ask again
+        const key = String((await req.json<{ key: string }>())?.key ?? '');
+        if (!key || key.length > 200) return json({ error: 'key is required' }, 400);
+        await putKv(env, 'state', { ...state, rules: { ...state.rules, apart: [...new Set([...(state.rules.apart ?? []), key])].slice(-300) } });
+        await dropCache(env);
+        return json({ ok: true });
       }
 
       if (route === 'POST /api/people') {

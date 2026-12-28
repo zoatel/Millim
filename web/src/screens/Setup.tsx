@@ -4,7 +4,8 @@
 import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import { Lock } from 'lucide-preact';
-import { api, checkToken, setToken } from '../api.ts';
+import { api, checkToken, setToken, type PlaceList } from '../api.ts';
+import { NamePlaces, toName } from '../namePlaces.tsx';
 import { cairoToday, cur, money, monthName, whole } from '../format.ts';
 import { config, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
 import { combineStatements } from '../../../src/statements/read.ts';
@@ -12,10 +13,10 @@ import { monthSpan, planClose, readFiles, saveClose, StatementPicker, type Close
 import { ConnectPhone, cycleFrom, closesOn, DaySelect, DigitChips } from '../setupParts.tsx';
 
 const num = (s: string) => Number(s.replace(/[^\d.]/g, ''));
-const Frame = ({ step, title, sub, children }: { step?: number; title: string; sub: string; children: ComponentChildren }) => (
+const Frame = ({ step, of = 4, title, sub, children }: { step?: number; of?: number; title: string; sub: string; children: ComponentChildren }) => (
   <main class="signin"><div class="signin-box setup-box" key={step}>
-    <div class="brand"><b>Millim</b>{step && <span class="scope">Step {step} of 4</span>}</div>
-    {step && <div class="progress" aria-hidden="true">{[1, 2, 3, 4].map(i => <i key={i} class={i <= step ? 'on' : ''} />)}</div>}
+    <div class="brand"><b>Millim</b>{step && <span class="scope">Step {step} of {of}</span>}</div>
+    {step && <div class="progress" aria-hidden="true">{Array.from({ length: of }, (_, i) => i + 1).map(i => <i key={i} class={i <= step ? 'on' : ''} />)}</div>}
     <h1>{title}</h1><p class="subline">{sub}</p>{children}
   </div></main>
 );
@@ -128,7 +129,10 @@ export function Setup({ onDone }: { onDone: () => void }) {
     if (owed.trim() && withCard) await api('anchor', { body: { account: card.id, value: num(owed) } });
     // last: from here on, this Millim counts as set up
     const next = await api<AppConfig>('config', { body: { accounts } });
-    localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', '1'); useConfig(next); setStep(4); scrollTo(0, 0);
+    localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', '1'); useConfig(next);
+    // with a history, the places in it that Millim doesn't know come next
+    const todo = has ? toName(await api<PlaceList>('places').catch(() => undefined)) : { places: 0, same: 0 };
+    setStep(todo.places + todo.same ? 4 : 5); scrollTo(0, 0);
   });
   const amount = (label: string, value: string, set: (v: string) => void, hint: string) => (
     <label class="field"><span>{label}</span>
@@ -137,8 +141,10 @@ export function Setup({ onDone }: { onDone: () => void }) {
   );
   const back = (to: number) => <button class="btn" disabled={busy} onClick={() => { setErr(null); setStep(to); scrollTo(0, 0); }}>Back</button>;
 
+  const of = has || picked.length ? 5 : 4;
+
   if (step === 1) return (
-    <Frame step={1} title="Start with your statements" sub={has || picked.length ? 'They become your history.' : `Choose the PDFs from ${c.bank} Online Banking, for your account and your credit card. A year is a good start.`}>
+    <Frame step={1} of={of} title="Start with your statements" sub={has || picked.length ? 'They become your history.' : `Choose the PDFs from ${c.bank} Online Banking, for your account and your credit card. A year is a good start.`}>
       <StatementPicker picked={picked} onChange={setPicked} />
       {has && !reading && <div class="found">
         <p><b class="num">{whole(lines)}</b> transactions, all matching the bank's own totals.</p>
@@ -156,7 +162,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
     </Frame>
   );
   if (step === 2) return (
-    <Frame step={2} title={has ? 'Check your accounts' : 'Your accounts'} sub={has ? 'Filled in from your statements. Change anything that isn\'t right.' : `Millim knows which account a ${c.bank} message is about by the last 4 digits in it.`}>
+    <Frame step={2} of={of} title={has ? 'Check your accounts' : 'Your accounts'} sub={has ? 'Filled in from your statements. Change anything that isn\'t right.' : `Millim knows which account a ${c.bank} message is about by the last 4 digits in it.`}>
       <div class="field"><span>Current account</span>
         <DigitChips label="Current account digits" value={debit.numbers} onChange={numbers => setDebit({ ...debit, numbers })} onPending={t => setTyping(x => ({ ...x, debit: t }))} />
         <span class="hint">The last 4 digits of your debit card and of your account number. They're usually different.</span></div>
@@ -179,7 +185,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
     </Frame>
   );
   if (step === 3) return (
-    <Frame step={3} title="Where you stand today" sub={has ? 'Your statements stop before today, so these come from you. All optional.' : 'All optional. You can add or change these later in Settings.'}>
+    <Frame step={3} of={of} title="Where you stand today" sub={has ? 'Your statements stop before today, so these come from you. All optional.' : 'All optional. You can add or change these later in Settings.'}>
       {debit.numbers.length > 0 && amount('Balance now', balance, setBalance, `As the ${c.bank} app shows it. Messages count from here.`)}
       {withCard && amount('Owed on the credit card now', owed, setOwed, 'The total, not only the last statement.')}
       {withCard && last && last.amountDue > 0 && <label class="set-row static boxed"><span class="set-label">{monthName(last.month).split(' ')[0]}'s card statement is paid<span class="sub num">{money(last.amountDue)} {cur()}</span></span>
@@ -189,8 +195,13 @@ export function Setup({ onDone }: { onDone: () => void }) {
       <div class="row-actions">{back(2)}<button class="btn primary" disabled={busy} onClick={finish}>{busy ? (has ? 'Building your history…' : 'Saving…') : 'Continue'}</button></div>
     </Frame>
   );
+  if (step === 4) return (
+    <Frame step={4} of={of} title="Name your places" sub="One tap each. Every payment there changes, past and future.">
+      <NamePlaces done="Continue" onDone={() => { setStep(5); scrollTo(0, 0); }} />
+    </Frame>
+  );
   return (
-    <Frame step={4} title="Connect your iPhone" sub={added ? `Your history is in: ${whole(added.count)} transactions, ${monthSpan(added.months)}. From now on, bank messages keep it going.` : 'So that new payments arrive by themselves.'}>
+    <Frame step={of} of={of} title="Connect your iPhone" sub={added ? `Your history is in: ${whole(added.count)} transactions, ${monthSpan(added.months)}. From now on, bank messages keep it going.` : 'So that new payments arrive by themselves.'}>
       <ConnectPhone watch />
       <div class="row-actions"><button class="btn primary" onClick={onDone}>Open Millim</button></div>
       <p class="hint">Not now? You'll find these steps in Settings, under iPhone shortcut.</p>

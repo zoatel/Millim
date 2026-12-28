@@ -69,6 +69,15 @@ try {
   ok('...and the code is spent', (await call('GET', 'pair')).j.open === false); r = await call('GET', 'summary', undefined, code); ok('the code is not a token', r.status === 401, r);
   r = await call('POST', 'settings', { salary: 10000 }); ok('salary saved', r.j.policy?.salary === 10000, r);
   r = await call('POST', 'review', { date: `${day}T08:30`, amount: 40, category: 'Food & Drinks' }); ok('a review choice saved', r.j.ok, r);
+  // places: branch numbers are one place, several named at once, and one kept apart
+  for (const [i, at] of ['TEST COPY CANTEEN 9', 'TEST - COPY CANTEEN 2', 'TESTING BAKERY MAIN', 'TESTING BAKERY MA'].entries()) await call('POST', 'sms', { text: debitSms('10.00', '1111', at, day, `${865 - 10 * i}.00`), receivedAt: `${day}T1${i}:30:00` });
+  const at = async (name: string) => (await call('GET', 'places')).j.places.find((p: any) => p.name === name);
+  ok('numbered names are one place', (await at('Test Copy Canteen'))?.count === 2, (await call('GET', 'places')).j.places); r = await call('GET', 'places'); ok('...and cut names are asked about', r.j.same?.length === 1, r.j.same);
+  await call('POST', 'places/apart', { key: r.j.same[0].key }); ok('...once', (await call('GET', 'places')).j.same.length === 0);
+  r = await call('POST', 'places', { places: [{ label: 'The canteen', names: ['Test Copy Canteen 9'], category: 'Food & Drinks' }, { label: 'Bakery', names: ['Testing Bakery Main'], patterns: ['TESTINGBAKERY*'], category: 'Groceries' }] });
+  ok('several places named at once', r.j.places === 2 && (await at('The canteen'))?.count === 2 && (await at('Bakery'))?.count === 2, r);
+  await call('POST', 'places', { label: 'Test Copy Canteen 2', names: ['Test Copy Canteen 2'], exact: true }); ok('one number kept apart', (await at('The canteen'))?.count === 1 && !!(await at('Test Copy Canteen 2')));
+  r = await call('POST', 'places', { places: [{ label: 'X', names: ['X'], category: 'Nonsense' }] }); ok('a wrong category is refused', r.status === 400, r);
   r = await call('POST', 'setup', { password: PASSWORD }); ok('a second device gets its own token', r.j.token && r.j.token !== token, r); r = await call('GET', 'config'); ok('the first token still works', r.status === 200, r);
   for (let i = 0; i < 5; i++) r = await call('POST', 'setup', { password: `guess${i}` }); r = await call('POST', 'setup', { password: PASSWORD }); ok('five wrong passwords lock it', r.status === 429, r);
   r = await call('GET', 'config'); ok('...but signed-in devices keep working', r.status === 200, r);

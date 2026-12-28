@@ -1,6 +1,7 @@
 /** Personal rules (people, one-off labels). Stored in D1 (`state.rules`), editable from the web app. */
 import type { Entry } from './build.ts';
 import type { CashPayback } from './household.ts';
+import { categorize, cleanMerchant, tidyName } from '../categorize/merchants.ts';
 
 export interface PersonRule {
   /** Name as it appears in InstaPay (any part of it; several spellings allowed, Arabic too). */
@@ -42,6 +43,7 @@ export interface PlaceRule {
    * `*` is anything; letters are compared without spaces, digits or punctuation, ignoring case.
    */
   patterns?: string[];
+  exact?: boolean;                       // digits count too: "Test Canteen 4" as a place of its own, apart from the other numbers
   amount?: number;                       // only charges of exactly this amount (APPLE.COM at 999.99 = one subscription)
 }
 
@@ -58,11 +60,13 @@ export interface EntryGroup {
   entries: { date: string; time?: string; amount: number }[];
 }
 
-export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[] }
+export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[]; apart?: string[] } // apart: places you said are not the same (similar.ts)
 
 export const NO_RULES: Rules = { people: [], overrides: [], places: [] };
 
-const norm = (s: string) => s.toUpperCase().replace(/[^\p{L}]/gu, '');
+export const norm = (s: string) => s.toUpperCase().replace(/[^\p{L}]/gu, '');
+/** Letters and digits: tells "Test Canteen 4" from "Test Canteen 9". */
+export const normExact = (s: string) => s.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
 /** Names compared by their letters only: spaces, digits, punctuation and case don't matter. */
 export const sameName = (a?: string, b?: string) => !!a && !!b && norm(a) === norm(b);
 
@@ -112,16 +116,36 @@ export function applyPeople(entries: Entry[], rules: Rules): number {
 // categories set later by the household / payback steps: a place rule never overwrites them
 const DERIVED = new Set(['Household', 'Household payback', 'Paid back by friends']);
 
+function placeIndex(rules: Rules): { byName: Map<string, PlaceRule>; exact: Map<string, PlaceRule> } {
+  const byName = new Map<string, PlaceRule>(), exact = new Map<string, PlaceRule>();
+  for (const r of rules.places ?? []) for (const m of r.match) if (r.exact || !norm(m)) exact.set(normExact(m), r); else byName.set(norm(m), r);
+  return { byName, exact };
+}
+
+// a place without a rule of its own, worked out once per name
+const known = new Map<string, { name: string; category: string }>();
+/**
+ * A place nobody has named yet: branch numbers go ("Test Canteen 9" and "Test - Canteen 2" are one place), and a chain
+ * that Millim has learned since the month was closed gets its name and category.
+ */
+function plainPlace(e: Entry): void {
+  if (e.source === 'inferred' || e.source === 'derived' || PERSON_CATEGORIES.has(e.category) && e.category !== 'Bills & Phone' || ['Cash', 'Bank Fees', 'Transfer'].includes(e.category)) return;
+  const text = e.category === 'Uncategorized' ? e.raw ?? e.merchant : '', key = `${e.merchant}|${text}`;
+  let k = known.get(key);
+  if (!k) {
+    const c = text ? categorize(text) : undefined, found = c && c.category !== 'Uncategorized';
+    k = { name: tidyName(found ? c.name : e.merchant), category: found ? c.category : e.category };
+    if (known.size > 5000) known.clear();
+    known.set(key, k);
+  }
+  if (k.name !== e.merchant) { e.baseName = e.merchant; e.merchant = k.name; }
+  if (text && k.category !== e.category) { e.baseCategory = e.category; e.category = k.category; e.needsReview = false; }
+}
+
 /**
  * Your names for places. Works from scratch every time (closed months are stored already renamed):
  * first back to the built-in name, then the current rules. Person transfers and fees are left alone.
  */
-function placeIndex(rules: Rules): Map<string, PlaceRule> {
-  const index = new Map<string, PlaceRule>();
-  for (const r of rules.places ?? []) for (const m of r.match) index.set(norm(m), r);
-  return index;
-}
-
 /** "*TEST*CANTEEN*" → a test on a name's letters. */
 export function placePattern(p: string): RegExp {
   const parts = p.toUpperCase().replace(/[^\p{L}*]/gu, '').split('*').map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -129,17 +153,25 @@ export function placePattern(p: string): RegExp {
 }
 const amountOk = (r: PlaceRule, e: Entry) => r.amount === undefined || Math.abs(Math.abs(e.amount) - r.amount) < 0.01;
 
+// the bank's text without its extras: a rule made before Millim knew a chain's name still finds it
+const cleaned = new Map<string, string>();
+function cleanText(raw: string): string {
+  let n = cleaned.get(raw);
+  if (n === undefined) { if (cleaned.size > 5000) cleaned.clear(); cleaned.set(raw, n = norm(cleanMerchant(raw))); }
+  return n;
+}
+
 export function applyPlaces(entries: Entry[], rules: Rules): number {
-  const index = placeIndex(rules);
+  const { byName, exact } = placeIndex(rules);
   const patterns = (rules.places ?? []).flatMap(r => (r.patterns ?? []).map(p => ({ r, re: placePattern(p) })));
   let n = 0;
   for (const e of entries) {
     if (e.baseName !== undefined) { e.merchant = e.baseName; delete e.baseName; }
     if (e.baseCategory !== undefined) { if (!DERIVED.has(e.category)) e.category = e.baseCategory; delete e.baseCategory; }
-    if ((!index.size && !patterns.length) || e.type !== 'expense' || e.counterparty || e.source === 'fee') continue;
-    const name = norm(e.merchant), exact = index.get(name);
-    const r = exact && amountOk(exact, e) ? exact : patterns.find(x => x.re.test(name) && amountOk(x.r, e))?.r;
-    if (!r) continue;
+    if (e.type !== 'expense' || e.counterparty || e.source === 'fee') continue;
+    const name = norm(e.merchant);
+    const r = [exact.get(normExact(e.merchant)), byName.get(name), e.raw && byName.size ? byName.get(cleanText(e.raw)) : undefined].find(x => x && amountOk(x, e)) ?? patterns.find(x => x.re.test(name) && amountOk(x.r, e))?.r;
+    if (!r) { if (!e.fixBase) plainPlace(e); continue; }
     e.baseName = e.merchant;
     e.merchant = r.label;
     if (r.category && r.category !== e.category && !DERIVED.has(e.category)) {
@@ -188,7 +220,7 @@ export function applyOverrides(entries: Entry[], rules: Rules): number {
     else e.fixBase = { key: fixKey(o), type: e.type, amount: e.amount, merchant: e.baseName ?? e.merchant, category: e.baseCategory ?? e.category, needsReview: e.needsReview,
       ...(e.oneOff !== undefined ? { oneOff: e.oneOff } : {}), ...(e.note !== undefined ? { note: e.note } : {}) };
     // a name you gave one entry can itself be covered by a place rule ("The bakery" → "Corner Bakery")
-    const place = o.label && e.type === 'expense' && !e.counterparty ? places.get(norm(o.label)) : undefined;
+    const place = o.label && e.type === 'expense' && !e.counterparty ? places.exact.get(normExact(o.label)) ?? places.byName.get(norm(o.label)) : undefined;
     if (place) {
       e.baseName = o.label; e.merchant = place.label;
       if (!o.category && place.category && place.category !== e.category && !DERIVED.has(e.category)) { e.baseCategory ??= e.category; e.category = place.category; }

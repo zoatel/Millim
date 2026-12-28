@@ -15,7 +15,7 @@ import { Budgets } from './screens/Budgets.tsx';
 import { Subscriptions } from './screens/Subscriptions.tsx';
 import { Investments } from './screens/Investments.tsx';
 import { Statements } from './screens/Statements.tsx';
-import { Places } from './screens/Places.tsx';
+import { NameScreen, Places } from './screens/Places.tsx';
 import { Settings } from './screens/Settings.tsx';
 import { applyPrefs } from './prefs.ts';
 import { canAddHome } from './device.ts';
@@ -82,7 +82,7 @@ function App() {
   const screen = base === '/activity' ? <Activity key={k} month={arg} only={only && decodeURIComponent(only)} />
     : base === '/review' ? <Review onDone={refreshCount} />
     : base === '/people' ? <People />
-    : base === '/places' ? <Places />
+    : base === '/places' ? arg === 'name' ? <NameScreen key={k} /> : <Places />
     : base === '/settings' ? <Settings key={k} start={arg} onChange={refreshCount} />
     : base === '/history' ? <History go={go} />
     : base === '/budgets' ? <Budgets onChange={refreshCount} />
@@ -96,8 +96,8 @@ function App() {
   // a screen that isn't one of the tabs can go back to where it was opened from
   const deep = !TABS.some(t => t.path === r) && active !== NAV[0];
   const nameOf = (p: string) => (p === '/more' ? 'More' : NAV.find(n => n.path === '/' + (p.split('/')[1] ?? ''))?.name ?? 'Back');
-  const back = from && nameOf(from) !== active.name ? nameOf(from) : base === '/activity' ? 'Overview' : 'More';
-  const goBack = () => (from ? history.back() : go(base === '/activity' ? '/' : '/more'));
+  const back = base === '/places' && arg ? (from === '/review' ? 'Review' : from === '/' ? 'Overview' : 'Places') : from && nameOf(from) !== active.name ? nameOf(from) : base === '/activity' ? 'Overview' : 'More';
+  const goBack = () => (from ? history.back() : go(base === '/activity' ? '/' : base === '/places' && arg ? '/places' : '/more'));
 
   return (
     <div class={`app${deep ? ' deep' : ''}`}>

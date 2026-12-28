@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ChevronRight, CreditCard, HandCoins, Landmark, TrendingUp, X } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
-import { api, loaded, type Entry, type People, type Summary } from '../api.ts';
+import { api, loaded, type Entry, type People, type PlaceList, type Summary } from '../api.ts';
 import { cap, config, hasCard, owedBy } from '../../../src/config.ts';
 import { cur, MINUS, MONTHS, money, shortDate, SHORT, signed, whole, dayShort, cairoToday } from '../format.ts';
 import { Amount, ask, EmptyLine, ErrorLine, Figure, Fold, Rows, Sheet, Skeleton, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
@@ -170,21 +170,22 @@ function CountedSheet({ s, onClose }: { s: Summary; onClose: () => void }) {
   );
 }
 
-/** For someone new: the three things that make the numbers right. Gone once they're done, or dismissed. */
+/** For someone new: the things that make the numbers right. Gone once they're done, or dismissed. */
 function GettingStarted() {
   const [on, setOn] = useState(() => localStorage.getItem('millim.start') === '1');
-  const [done, setDone] = useState<{ phone: boolean; people: boolean; history: boolean } | null>(null);
+  const [done, setDone] = useState<{ phone: boolean; people: boolean; history: boolean; places: boolean } | null>(null);
   const end = () => { localStorage.removeItem('millim.start'); setOn(false); };
   useEffect(() => {
     if (!on) return;
-    Promise.all([api<{ lastSms: string | null; lastTest?: string | null; coverage: Record<string, string> }>('settings'), api<People>('people')])
-      .then(([x, p]) => { const d = { phone: !!(x.lastSms || x.lastTest), people: p.people.length > 0, history: Object.keys(x.coverage).length > 0 }; setDone(d); if (d.phone && d.people && d.history && !canAddHome()) end(); }).catch(() => {});
+    Promise.all([api<{ lastSms: string | null; lastTest?: string | null; coverage: Record<string, string> }>('settings'), api<People>('people'), api<PlaceList>('places')])
+      .then(([x, p, l]) => { const d = { phone: !!(x.lastSms || x.lastTest), people: p.people.length > 0, history: Object.keys(x.coverage).length > 0, places: !l.places.some(q => q.category === 'Uncategorized' && q.count > 1) }; setDone(d); if (d.phone && d.people && d.history && d.places && !canAddHome()) end(); }).catch(() => {});
   }, [on]);
   if (!on || !done) return null;
   const steps = [
     { ok: done.history, name: 'Add your bank statements', why: 'So Millim knows your usual month', to: '#/statements' },
     ...(canAddHome() ? [{ ok: false, name: 'Add Millim to your Home Screen', why: 'It opens like an app, already signed in', to: '' }] : []),
     { ok: done.phone, name: 'Connect your iPhone', why: 'So new payments arrive by themselves', to: '#/settings/phone' },
+    { ok: done.places, name: 'Name your top places', why: 'So Millim knows what each one is', to: '#/places/name' },
     { ok: done.people, name: 'Name your friends and family', why: "So what they send you isn't counted as income", to: '#/people' },
   ];
   return (

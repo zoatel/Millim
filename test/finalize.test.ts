@@ -123,17 +123,17 @@ test('overrides: a time picks the right one of two same-day, same-amount entries
 });
 
 test('places: your name and category for a place apply everywhere, merge names, and undo cleanly', () => {
-  const rules = { people: [], overrides: [], places: [{ label: 'The Cafe', match: ['Test Cafe (campus)', 'The Cafe Bar'] }, { label: 'Zooba', match: ['Zooba Zamalek'], category: 'Food Delivery' }] };
+  const rules = { people: [], overrides: [], places: [{ label: 'The Cafe', match: ['Test Cafe (campus)', 'The Cafe Bar'] }, { label: 'Test Diner', match: ['Test Diner Zamalek'], category: 'Food Delivery' }] };
   const a = E({ merchant: 'Test Cafe (campus)', category: 'Food & Drinks' }), b = E({ merchant: 'THE CAFE BAR 2', category: 'Food & Drinks' });
-  const z = E({ merchant: 'Zooba Zamalek', category: 'Uncategorized', needsReview: true }), hh = E({ merchant: 'Zooba Zamalek', category: 'Household' });
-  const person = E({ merchant: 'Zooba Zamalek', category: 'Sent via InstaPay', counterparty: 'ZOOBA' });
+  const z = E({ merchant: 'Test Diner Zamalek', category: 'Uncategorized', needsReview: true }), hh = E({ merchant: 'Test Diner Zamalek', category: 'Household' });
+  const person = E({ merchant: 'Test Diner Zamalek', category: 'Sent via InstaPay', counterparty: 'TEST DINER' });
   applyPlaces([a, b, z, hh, person], rules);
-  assert.deepEqual([a.merchant, b.merchant, z.merchant, z.category, z.needsReview], ['The Cafe', 'The Cafe', 'Zooba', 'Food Delivery', false]);
+  assert.deepEqual([a.merchant, b.merchant, z.merchant, z.category, z.needsReview], ['The Cafe', 'The Cafe', 'Test Diner', 'Food Delivery', false]);
   assert.equal(hh.category, 'Household');                 // set by the household step: kept
-  assert.equal(person.merchant, 'Zooba Zamalek');         // people are handled by people rules
+  assert.equal(person.merchant, 'Test Diner Zamalek');         // people are handled by people rules
   // stored renamed (a closed month), then read with the rule gone: back to the built-in name and category
   applyPlaces([a, z], { people: [], overrides: [] });
-  assert.deepEqual([a.merchant, z.merchant, z.category], ['Test Cafe (campus)', 'Zooba Zamalek', 'Uncategorized']);
+  assert.deepEqual([a.merchant, z.merchant, z.category], ['Test Cafe (campus)', 'Test Diner Zamalek', 'Uncategorized']);
 });
 
 test('places: a rule also covers a name you gave a single entry', () => {

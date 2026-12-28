@@ -1,12 +1,14 @@
 // Review — "What still needs my decision?" One at a time: who or what it was, then on to the next.
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { api, type Entry, type People, type Person } from '../api.ts';
+import { api, type Entry, type People, type Person, type PlaceList } from '../api.ts';
 import { readable, accountShort, cairoToday, dayLabel, time } from '../format.ts';
-import { Check, HeartHandshake, Store } from 'lucide-preact';
+import { Check, ChevronRight, HeartHandshake, Store } from 'lucide-preact';
 import { Amount, Avatar, CatField, Empty, ErrorLine, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
 import { CATEGORY_CHOICES, INCOME_CHOICES, isPlace } from '../categories.ts';
 import { placeNames } from './Activity.tsx';
+import { toName } from '../namePlaces.tsx';
+import { suggestCategory } from '../../../src/categorize/suggest.ts';
 
 /** What a transfer to this person counts as. */
 function categoryFor(p: Person | undefined): string {
@@ -18,7 +20,7 @@ function categoryFor(p: Person | undefined): string {
 
 export function Review({ onDone }: { onDone: () => void }) {
   const { data, error, loading, reload } = useApi<{ entries: Entry[] }>('review');
-  const ppl = useApi<People>('people');
+  const ppl = useApi<People>('people'), places = useApi<PlaceList>('places'), todo = toName(places.data ?? undefined).places;
   const [skipped, setSkipped] = useState<string[]>([]);
   const [done, setDone] = useState<string[]>([]); // the next one shows at once, before the list has been read again
   const items = (data?.entries ?? []).filter(e => !done.includes(e.id)), left = items.filter(e => !skipped.includes(e.id));
@@ -34,6 +36,8 @@ export function Review({ onDone }: { onDone: () => void }) {
       {loading && !data && <section class="card"><SkeletonRows n={3} /></section>}
       {data && !items.length && <section class="card"><Empty icon={<Check size={26} aria-hidden="true" />} hue={152} title="All caught up">When Millim isn't sure what a payment was, it asks you here.</Empty></section>}
       {e && <ReviewItem key={e.id} entry={e} people={ppl.data?.people ?? []} onSaved={() => { setDone([...done, e.id]); reload(); onDone(); if (items.length > 1) toast('Saved'); }} />}
+      {/* older payments aren't asked about one by one: their places are */}
+      {data && todo > (e && !e.counterparty && e.category === 'Uncategorized' ? 1 : 0) && <a class="card notice" href="#/places/name"><span class="dot warn" /><span class="grow">{todo} {todo === 1 ? 'place needs' : 'places need'} a category</span><ChevronRight size={18} aria-hidden="true" /></a>}
     </div>
   );
 }
@@ -41,8 +45,9 @@ export function Review({ onDone }: { onDone: () => void }) {
 function ReviewItem({ entry: e, people, onSaved }: { entry: Entry; people: Person[]; onSaved: () => void }) {
   const transfer = e.category === 'Sent via InstaPay';
   const choices = e.type === 'income' ? INCOME_CHOICES : CATEGORY_CHOICES;
+  const guess = e.category === 'Uncategorized' && e.type === 'expense' ? suggestCategory(e.merchant, e.raw) : undefined;
   const [who, setWho] = useState('');
-  const [category, setCategory] = useState(e.category === 'Uncategorized' ? '' : e.category);
+  const [category, setCategory] = useState(e.category !== 'Uncategorized' ? e.category : guess ?? '');
   const [label, setLabel] = useState(transfer ? '' : e.merchant);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -100,7 +105,7 @@ function ReviewItem({ entry: e, people, onSaved }: { entry: Entry; people: Perso
         <label class="field"><span>{who === '__charity' ? 'Given to' : 'Name'}</span><input class="control" value={label} placeholder={who === '__charity' ? 'Resala, Food Bank, a mosque…' : 'Shop or bill'} onInput={x => setLabel((x.target as HTMLInputElement).value)} /></label>
       )}
       {(!transfer || (who && who !== '__charity')) && (
-        <CatField key={who} label={transfer ? 'Counts as' : 'Category'} value={category} options={choices} onChange={setCategory} />
+        <CatField key={who} label={transfer ? 'Counts as' : guess && category === guess ? 'Category, suggested from the name' : 'Category'} value={category} options={choices} onChange={setCategory} />
       )}
       {place && (
         <label class="switch-row"><span><b>Every time from this place</b><span class="sub">{everywhere ? 'Past and future ones change too.' : 'Only this one changes.'}</span></span>
