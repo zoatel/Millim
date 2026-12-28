@@ -35,6 +35,7 @@
  *   GET  /api/copy                                        ← a copy of your data: how much there is, and a stamp that changes with it
  *   GET  /api/copy/rows?part=sms|entries|kv&after=…       ← its rows, a page at a time · POST /api/copy/done (remembers when)
  *   POST /api/restore   { id, part, n, rows }             ← one piece of a copy, set aside · POST /api/restore/commit { id, counts, lastMessage }   ← swap it in
+ *   GET  /api/update    · POST /api/update { hook? }       ← can it update itself { ready } · have Cloudflare deploy the newest version (scripts/deploy.mjs)
  *   GET  /api/config · POST /api/config { bank?, timeZone?, accounts? }   ← your bank, time zone and accounts (Settings → Accounts)
  *   GET  /api/settings · POST /api/settings { salary?, oneOffThreshold? }    ← your money rules + the app's status
  *   POST /api/pair · GET /api/pair                        ← a one-time code to sign in another device { code, until } · is it still unused { open }
@@ -60,6 +61,7 @@ import { samePlaces } from '../src/ledger/similar.ts';
 import { fxOf } from '../src/ledger/fees.ts';
 import { accountOf } from '../src/ledger/accounts.ts';
 import { FORMAT, PARTS, PRIVATE_KEYS, PRIVATE_PREFIXES, type Part } from '../src/backup.ts';
+import { DEPLOY_HOOK } from '../src/version.ts';
 import { isSetUp, accountById, config, cur, hasCard, household, idOf, owedBy, useConfig, type AppConfig } from '../src/config.ts';
 import { POLICY } from '../src/ledger/policy.ts';
 
@@ -796,6 +798,20 @@ export default {
         if (Object.keys(state.coverage).length && [...before, ...installments].some(p => p.spread)) await recomputeStats(env, next); // it moves money between closed months
         await dropCache(env);
         return json({ ok: true, id });
+      }
+
+      // the link is a key to this Worker's builds: it is kept here and never sent back
+      if (route === 'GET /api/update') return json({ ready: !!(await getKvOr<string | null>(env, 'deployHook', null)) });
+
+      if (route === 'POST /api/update') {
+        const given = (await req.json<{ hook?: string }>().catch(() => null))?.hook?.trim(), kept = await getKvOr<string | null>(env, 'deployHook', null), hook = given ?? kept;
+        if (!hook) return json({ error: 'Add the link from Cloudflare first.' }, 400);
+        if (!DEPLOY_HOOK.test(hook)) return json({ error: "That isn't a deploy hook link. It starts with https://api.cloudflare.com and has deploy_hooks in it." }, 400);
+        const r = await fetch(hook, { method: 'POST', redirect: 'manual' }).catch(() => null), j = await r?.json<{ success?: boolean }>().catch(() => null);
+        if (r?.ok && j?.success !== false) { if (hook !== kept) await putKv(env, 'deployHook', hook); return json({ ok: true }); }
+        if (!r || r.status === 429 || r.status >= 500) return json({ error: "Cloudflare isn't answering right now. Try again in a few minutes." }, 502);
+        if (!given) await env.DB.prepare("DELETE FROM kv WHERE key = 'deployHook'").run();   // deleted in Cloudflare: ask for a new one
+        return json({ error: given ? "Cloudflare doesn't know this link. Copy it again." : 'Your update link no longer works. Make a new one.', ready: false }, 409);
       }
 
       if (route === 'GET /api/copy') return json(await copyInfo(env));

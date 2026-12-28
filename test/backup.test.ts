@@ -15,7 +15,7 @@ test('a copy reads back the same, without anything that signs in', () => {
   assert.deepEqual(copy.entries, made.entries);
   assert.deepEqual(copy.kv.map(([k]) => k), ['config', 'state']);
   assert.deepEqual(info, { made: '2026-05-20T10:00', messages: 2, entries: 2, months: ['2026-03', '2026-04'], bank: 'CIB', lastMessage: '2026-05-19T09:00:00' });
-  assert.ok(isPrivateKey('phone') && isPrivateKey('restore:x') && !isPrivateKey('stmt:debit:2026-05'));
+  assert.ok(isPrivateKey('phone') && isPrivateKey('deployHook') && isPrivateKey('restore:x') && !isPrivateKey('stmt:debit:2026-05'));
 });
 
 test("a file that isn't a whole copy is refused, in words", () => {

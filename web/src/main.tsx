@@ -23,6 +23,7 @@ import { canAddHome } from './device.ts';
 import { AddHome } from './setupParts.tsx';
 import { config, hasCard, isSetUp, useConfig, type AppConfig } from '../../src/config.ts';
 import { sayAfterReload } from './copy.tsx';
+import { useUpdate } from './update.tsx';
 import { Setup, SignIn } from './screens/Setup.tsx';
 
 // Sidebar groups; the phone's tab bar shows the first four and "More".
@@ -48,13 +49,14 @@ const HINTS: Record<string, string> = { '/card': "What's due, and your installme
   '/history': 'Every month side by side', '/statements': "Add the bank's PDFs", '/settings': 'Salary, accounts, theme' };
 const TINT: Record<string, number> = { '/card': 268, '/subscriptions': 255, '/investments': 152, '/people': 14, '/places': 40, '/history': 212, '/statements': 190 };
 function More() {
+  const newer = !!useUpdate()?.fresh.length;
   const groups = ['Your money', 'Records', 'App'].map(g => screens().filter(n => n.group === g));
   return (
     <div class="screen narrow">
       <header class="title-row"><h1>More</h1></header>
       {groups.map(g => <section class="card more-list" key={g[0].path}>
         {g.map(n => <a key={n.path} href={`#${n.path}`} class="more-row"><span class={`ic${TINT[n.path] ? '' : ' plain'}`} style={{ '--h': TINT[n.path] ?? 0 } as Record<string, number>}><n.icon size={18} strokeWidth={1.8} aria-hidden="true" /></span>
-          <span class="tx-main"><span class="name">{n.name}</span><span class="sub">{HINTS[n.path]}</span></span><ChevronRight size={16} aria-hidden="true" /></a>)}
+          <span class="tx-main"><span class="name">{n.name}</span><span class="sub">{n.path === '/settings' && newer ? 'A new version of Millim is ready' : HINTS[n.path]}</span></span><ChevronRight size={16} aria-hidden="true" /></a>)}
       </section>)}
     </div>
   );

@@ -8,6 +8,7 @@ import { allLoaded, api, clearToken, type Summary } from '../api.ts';
 import { cairoToday, dayShort, money, MONTHS, shortDate, time, whole } from '../format.ts';
 import { ask, ErrorLine, Fold, Seg, Sheet, Skeleton, toast, useApi } from '../ui.tsx';
 import { DownloadSheet, RestoreSheet } from '../copy.tsx';
+import { UpdateSheet, useUpdate } from '../update.tsx';
 import { canAddHome, startAddHome } from '../device.ts';
 import { ConnectPhone, closesOn, cycleFrom, DaySelect, DigitChips, ordinal } from '../setupParts.tsx';
 import { getPrivate, getTheme, setPrivate, setTheme, type Theme } from '../prefs.ts';
@@ -18,7 +19,7 @@ interface SettingsData {
   unknownCards?: { last4: string; count: number }[]; lastSms: string | null; lastCopy?: string | null; coverage: Record<string, string>; pricesAt: string | null;
   anchors: Record<'current' | 'credit', { at: string; value: number } | null>;
 }
-type Open = { kind: 'download' } | { kind: 'restore' } | { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'prices' } | { kind: 'phone' } | null;
+type Open = { kind: 'update' } | { kind: 'download' } | { kind: 'restore' } | { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'prices' } | { kind: 'phone' } | null;
 
 const THEMES: { id: Theme; name: string }[] = [{ id: 'system', name: 'Auto' }, { id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }];
 const when = (at: string) => `${dayShort(at.slice(0, 10), cairoToday()).replace(/^(Today|Yesterday)/, w => w.toLowerCase())}${time(at) ? ` ${time(at)}` : ''}`;
@@ -29,6 +30,7 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
   const settings = useApi<SettingsData>('settings');
   const setup = useApi<AppConfig>('config');
   const sum = useApi<Summary>('summary');
+  const update = useUpdate(), newer = !!update && (update.going !== null || update.fresh.length > 0);
   const [theme, setThemeState] = useState(getTheme());
   const [hidden, setHidden] = useState(getPrivate());
   const [open, setOpen] = useState<Open>(start === 'phone' ? { kind: 'phone' } : null); // #/settings/phone: from the QR code or "Finish setting up"
@@ -48,6 +50,8 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
           <span><b>{s.unknownCards.length === 1 ? `Card ••${s.unknownCards[0].last4} isn't set up` : "Some cards aren't set up"}</b>
             <span class="sub">{s.unknownCards.map(x => `••${x.last4}: ${x.count} ${x.count === 1 ? 'message' : 'messages'}`).join(' · ')}. They're saved but not counted. Add the digits under Bank and accounts.</span></span></div>
       )}
+
+      {newer && <SetGroup><SetRow label={update.going ? 'Updating Millim' : 'New version of Millim'} value={update.slow ? "Didn't arrive" : update.going ? 'A few minutes' : 'Update'} onClick={() => setOpen({ kind: 'update' })} /></SetGroup>}
 
       <SetGroup title="Your money">
         <SetRow label="Monthly salary" value={s ? (s.policy.salary > 0 ? `${whole(s.policy.salary)} ${cur()}` : 'Not set') : '…'} onClick={() => setOpen({ kind: 'salary' })} />
@@ -96,10 +100,12 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
       </Fold></div></section>
 
       <SetGroup>
+        {update && !newer && <SetRow label="Version" value="Up to date" onClick={() => setOpen({ kind: 'update' })} />}
         <button class="set-row danger" onClick={async () => { if (await ask({ title: 'Sign out on this device?', text: 'You need your password or token to sign in again. Your data stays on your server.', yes: 'Sign out', danger: true })) { clearToken(); location.reload(); } }}>
           <span class="set-label">Sign out</span></button>
       </SetGroup>
 
+      {open?.kind === 'update' && update && <UpdateSheet u={update} onClose={() => setOpen(null)} onDownload={() => setOpen({ kind: 'download' })} />}
       {open?.kind === 'download' && <DownloadSheet onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'restore' && <RestoreSheet onClose={() => setOpen(null)} onDownload={() => setOpen({ kind: 'download' })} />}
       {open?.kind === 'salary' && fresh && s && <AmountSheet title="Monthly salary" value={s.policy.salary} field="salary" onClose={() => setOpen(null)} onSaved={saved}

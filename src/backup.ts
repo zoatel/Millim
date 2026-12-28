@@ -10,7 +10,7 @@ export type Part = (typeof PARTS)[number];
  * Never in the file, and never taken from one: how devices and the phone sign in, and what is worked out again anyway.
  * A file could come from anywhere, so restoring one must not be able to add a way in.
  */
-export const PRIVATE_KEYS = ['auth', 'phone', 'lastTest', 'lastCopy'];
+export const PRIVATE_KEYS = ['auth', 'phone', 'deployHook', 'lastTest', 'lastCopy'];
 export const PRIVATE_PREFIXES = ['pair:', 'cache:', 'restore:'];
 export const isPrivateKey = (k: string) => PRIVATE_KEYS.includes(k) || PRIVATE_PREFIXES.some(p => k.startsWith(p));
 

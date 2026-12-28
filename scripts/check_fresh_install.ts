@@ -110,6 +110,9 @@ try {
   ok("...and the file can't change who is signed in, or the phone's link", (await call('GET', 'phone')).j.link === theLink && (await call('GET', 'config')).status === 200);
   await call('POST', 'sms', { text: debitSms('15.00', '1111', 'LATE SHOP', later, '800.00'), receivedAt: `${later}T09:00:00` }); const more = (await call('GET', 'copy')).j.counts.sms;
   await send(copy, undefined, info.lastMessage); ok('a message newer than the copy stays', more === copy.sms.length + 1 && (await call('GET', 'copy')).j.counts.sms === more);
+  // updating: only with a link from Cloudflare, which never leaves the server (no build is started here)
+  r = await call('GET', 'update'); ok('no update link yet', r.j.ready === false, r); r = await call('POST', 'update', {}); ok('...so it asks for one', r.status === 400, r);
+  r = await call('POST', 'update', { hook: `${U}/api/health` }); ok('...and takes only a deploy hook', r.status === 400 && /deploy_hooks/.test(r.j.error), r); r = await call('POST', 'update', {}, ''); ok('strangers cannot update it', r.status === 401, r);
   r = await call('GET', 'copy', undefined, ''); ok('strangers get no copy', r.status === 401, r); r = await call('POST', 'restore/commit', { id: "x' OR 1", counts: {} }); ok('a wrong id is refused', r.status === 400, r);
   r = await call('POST', 'setup', { password: PASSWORD }); ok('a second device gets its own token', r.j.token && r.j.token !== token, r); r = await call('GET', 'config'); ok('the first token still works', r.status === 200, r);
   for (let i = 0; i < 5; i++) r = await call('POST', 'setup', { password: `guess${i}` }); r = await call('POST', 'setup', { password: PASSWORD }); ok('five wrong passwords lock it', r.status === 429, r);

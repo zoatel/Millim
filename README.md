@@ -67,6 +67,7 @@ The full guide, with the widget and a Sunday summary, is in [docs/iphone-setup.m
   away, not saved.
 - **Signing in:** each device gets its own key, and five wrong passwords lock signing in for 15 minutes.
 - **Share prices,** if you add shares, come from TradingView. Only the names of the shares are sent.
+- **New versions:** the app looks at a public file here on GitHub, at most once a day. Nothing about you is sent.
 - Millim can't move money. It never asks for your bank password, so never enter it anywhere here.
 
 ## Keeping a copy
@@ -80,19 +81,29 @@ never in it: after moving to a new Millim, connect your iPhone again.
 
 ## Updating
 
-Your copy doesn't update by itself. To bring in the latest version, on a computer with
-[Git](https://git-scm.com/downloads), from your own copy:
+When there's a new version, Millim says so in **More** and **Settings**. Tap **New version of Millim** to see what's in it,
+then **Update**. Nothing updates until you tap. Your data stays as it is.
+
+The first time, it asks for a private link that lets it start its own update. It takes a minute, also on a phone:
+
+1. In [Cloudflare](https://dash.cloudflare.com/?to=/:account/workers-and-pages), open **Workers & Pages** and choose your Millim.
+2. Go to **Settings → Builds → Deploy Hooks**. Name it `Update`, choose the branch `main`, and create it.
+3. Copy the link and paste it in Millim. It's kept in your own database, and all it can do is build your Millim again.
+
+Cloudflare then fetches the newest version from this repository and deploys it to your address, with your database.
+
+**If you made your Millim before 28 December 2026,** it can't do this yet. Once, in Cloudflare, go to your Millim's
+**Settings → Builds** and change the **deploy command** to this:
 
 ```bash
-git clone https://github.com/YOUR-NAME/millim && cd millim      # the first time only
-git remote add millim https://github.com/zoatel/Millim          # the first time only
-
-git fetch millim
-git checkout millim/main -- . ':!wrangler.jsonc'
-git commit -m "Update Millim" && git push
+curl -fsSL https://raw.githubusercontent.com/zoatel/Millim/main/scripts/deploy.mjs | node --input-type=module
 ```
 
-Cloudflare sees the change and deploys it. `wrangler.jsonc` is left alone because it points to your database.
+Save it, then open **Deployments → View build history**, and choose **Retry build** on the latest one. From then on, you can
+update from Settings.
+
+**If you change the code yourself,** add a build variable `MILLIM_UPDATE` with the value `off`. Otherwise the newest version
+replaces your changes when Cloudflare builds.
 
 ## What it can't do yet
 
