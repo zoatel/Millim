@@ -69,6 +69,15 @@ The full guide, with the widget and a Sunday summary, is in [docs/iphone-setup.m
 - **Share prices,** if you add shares, come from TradingView. Only the names of the shares are sent.
 - Millim can't move money. It never asks for your bank password, so never enter it anywhere here.
 
+## Keeping a copy
+
+**Settings → Download a copy** saves everything in one file: messages, history, statements, places, people and settings.
+**Settings → Restore a copy** puts it back, and so does the first setup step of a new Millim, for example on another
+Cloudflare account. Messages that arrived after the copy was made are kept.
+
+The file isn't encrypted, so keep it somewhere private. Your password, signed-in devices and the shortcut's private link are
+never in it: after moving to a new Millim, connect your iPhone again.
+
 ## Updating
 
 Your copy doesn't update by itself. To bring in the latest version, on a computer with

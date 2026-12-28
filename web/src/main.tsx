@@ -22,6 +22,7 @@ import { applyPrefs } from './prefs.ts';
 import { canAddHome } from './device.ts';
 import { AddHome } from './setupParts.tsx';
 import { config, hasCard, isSetUp, useConfig, type AppConfig } from '../../src/config.ts';
+import { sayAfterReload } from './copy.tsx';
 import { Setup, SignIn } from './screens/Setup.tsx';
 
 // Sidebar groups; the phone's tab bar shows the first four and "More".
@@ -78,6 +79,7 @@ function App() {
     const t = setTimeout(async () => { await allLoaded(); for (const x of [`entries?month=${cairoToday().slice(0, 7)}`, 'history', 'groups', 'review', 'budgets']) await api(x).catch(() => {}); }, 400);
     return () => clearTimeout(t);
   }, []);
+  useEffect(sayAfterReload, []);
   usePhoneGestures(refreshCount);
   const { scrolled, lifted, compact } = useScrolled();
   useEffect(() => { applyPrefs(); const m = matchMedia('(prefers-color-scheme: dark)'); m.addEventListener('change', applyPrefs); return () => m.removeEventListener('change', applyPrefs); }, []);

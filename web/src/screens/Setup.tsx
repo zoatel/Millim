@@ -10,6 +10,7 @@ import { cairoToday, cur, money, monthName, whole } from '../format.ts';
 import { config, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
 import { combineStatements } from '../../../src/statements/read.ts';
 import { monthSpan, planClose, readFiles, saveClose, StatementPicker, type CloseInputs, type Picked } from '../statementFiles.tsx';
+import { ChooseCopy, CopyFacts, useRestore } from '../copy.tsx';
 import { ConnectPhone, cycleFrom, closesOn, DaySelect, DigitChips } from '../setupParts.tsx';
 
 const num = (s: string) => Number(s.replace(/[^\d.]/g, ''));
@@ -83,6 +84,15 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const run = async (f: () => Promise<void>) => { setBusy(true); setErr(null); try { await f(); } catch (x) { setErr(String((x as Error).message)); } setBusy(false); };
 
+  // ---- or a copy of another Millim: everything is in it, so only the iPhone is left ----
+  const [restored, setRestored] = useState(false);
+  const copy = useRestore(async () => {
+    const next = await api<AppConfig>('config').catch(() => null);
+    if (!next) { location.reload(); return; }
+    localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', '1'); useConfig(next);
+    setRestored(true); setStep(5); scrollTo(0, 0);
+  });
+
   // ---- what the statements hold ----
   const reading = picked.some(p => p.state === 'reading');
   const all = useMemo(() => combineStatements(readFiles(picked)), [picked]);
@@ -143,6 +153,14 @@ export function Setup({ onDone }: { onDone: () => void }) {
 
   const of = has || picked.length ? 5 : 4;
 
+  if (step === 1 && (copy.info || copy.err)) return (
+    <Frame title="Restore your copy" sub={copy.info ? 'Everything in it comes back: your history, places, people and settings.' : 'Nothing was changed.'}>
+      {copy.info && <CopyFacts info={copy.info} />}
+      {copy.err && <p class="error-line">{copy.err}</p>}
+      {copy.share !== null ? <span class="bar"><i style={{ width: `${copy.share * 100}%` }} /></span> : <ChooseCopy words="Choose another file" onChange={copy.choose} />}
+      <div class="row-actions"><button class="btn" disabled={copy.share !== null} onClick={copy.clear}>Back</button>{copy.info && <button class="btn primary" disabled={copy.share !== null} onClick={copy.restore}>{copy.share !== null ? 'Restoring…' : 'Restore'}</button>}</div>
+    </Frame>
+  );
   if (step === 1) return (
     <Frame step={1} of={of} title="Start with your statements" sub={has || picked.length ? 'They become your history.' : `Choose the PDFs from ${c.bank} Online Banking, for your account and your credit card. A year is a good start.`}>
       <StatementPicker picked={picked} onChange={setPicked} />
@@ -158,6 +176,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       {picked.length > 0
         ? <div class="row-actions"><button class="btn primary" disabled={!has || reading} onClick={useFound}>{reading ? 'Reading…' : 'Continue'}</button></div>
         : <><button type="button" class="link sm" onClick={() => setStep(2)}>I don't have any statements</button>
+          <ChooseCopy words="Restore a copy of my Millim" link onChange={copy.choose} />
           <p class="stays"><Lock size={14} aria-hidden="true" />The PDFs stay on this device.</p></>}
     </Frame>
   );
@@ -201,7 +220,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
     </Frame>
   );
   return (
-    <Frame step={of} of={of} title="Connect your iPhone" sub={added ? `Your history is in: ${whole(added.count)} transactions, ${monthSpan(added.months)}. From now on, bank messages keep it going.` : 'So that new payments arrive by themselves.'}>
+    <Frame step={restored ? undefined : of} of={of} title="Connect your iPhone" sub={restored ? 'Your copy is restored. Connect your iPhone to this Millim, so new messages arrive here.' : added ? `Your history is in: ${whole(added.count)} transactions, ${monthSpan(added.months)}. From now on, bank messages keep it going.` : 'So that new payments arrive by themselves.'}>
       <ConnectPhone watch />
       <div class="row-actions"><button class="btn primary" onClick={onDone}>Open Millim</button></div>
       <p class="hint">Not now? You'll find these steps in Settings, under iPhone shortcut.</p>

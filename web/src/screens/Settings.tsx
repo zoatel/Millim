@@ -7,6 +7,7 @@ import { ChevronRight, X } from 'lucide-preact';
 import { allLoaded, api, clearToken, type Summary } from '../api.ts';
 import { cairoToday, dayShort, money, MONTHS, shortDate, time, whole } from '../format.ts';
 import { ask, ErrorLine, Fold, Seg, Sheet, Skeleton, toast, useApi } from '../ui.tsx';
+import { DownloadSheet, RestoreSheet } from '../copy.tsx';
 import { canAddHome, startAddHome } from '../device.ts';
 import { ConnectPhone, closesOn, cycleFrom, DaySelect, DigitChips, ordinal } from '../setupParts.tsx';
 import { getPrivate, getTheme, setPrivate, setTheme, type Theme } from '../prefs.ts';
@@ -14,10 +15,10 @@ import { idOf, useConfig, type Account, type AppConfig } from '../../../src/conf
 
 interface SettingsData {
   policy: { salary: number; oneOffThreshold: number }; defaults: { salary: number; oneOffThreshold: number };
-  unknownCards?: { last4: string; count: number }[]; lastSms: string | null; coverage: Record<string, string>; pricesAt: string | null;
+  unknownCards?: { last4: string; count: number }[]; lastSms: string | null; lastCopy?: string | null; coverage: Record<string, string>; pricesAt: string | null;
   anchors: Record<'current' | 'credit', { at: string; value: number } | null>;
 }
-type Open = { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'prices' } | { kind: 'phone' } | null;
+type Open = { kind: 'download' } | { kind: 'restore' } | { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'prices' } | { kind: 'phone' } | null;
 
 const THEMES: { id: Theme; name: string }[] = [{ id: 'system', name: 'Auto' }, { id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }];
 const when = (at: string) => `${dayShort(at.slice(0, 10), cairoToday()).replace(/^(Today|Yesterday)/, w => w.toLowerCase())}${time(at) ? ` ${time(at)}` : ''}`;
@@ -63,6 +64,11 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
           <span class="set-value">{!s ? '…' : s.coverage[idOf('current')] ? `Up to ${shortDate(s.coverage[idOf('current')])}` : 'None yet'}</span><ChevronRight size={16} aria-hidden="true" /></a>
       </SetGroup>
 
+      <SetGroup title="Your data">
+        <SetRow label="Download a copy" value={!s ? '…' : s.lastCopy ? `Last on ${shortDate(s.lastCopy)}` : 'Not yet'} onClick={() => setOpen({ kind: 'download' })} />
+        <SetRow label="Restore a copy" value="" onClick={() => setOpen({ kind: 'restore' })} />
+      </SetGroup>
+
       <SetGroup title="On this device">
         {canAddHome() && <SetRow label="Add to your Home Screen" value="" onClick={() => startAddHome().catch(e => toast(String((e as Error).message)))} />}
         <div class="set-row static">
@@ -94,6 +100,8 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
           <span class="set-label">Sign out</span></button>
       </SetGroup>
 
+      {open?.kind === 'download' && <DownloadSheet onClose={() => setOpen(null)} onSaved={saved} />}
+      {open?.kind === 'restore' && <RestoreSheet onClose={() => setOpen(null)} onDownload={() => setOpen({ kind: 'download' })} />}
       {open?.kind === 'salary' && fresh && s && <AmountSheet title="Monthly salary" value={s.policy.salary} field="salary" onClose={() => setOpen(null)} onSaved={saved}
         help="It arrives without an SMS, so Millim knows it by its amount." />}
       {open?.kind === 'oneOff' && fresh && s && <AmountSheet title="One-offs start at" value={s.policy.oneOffThreshold} field="oneOffThreshold" onClose={() => setOpen(null)} onSaved={saved}

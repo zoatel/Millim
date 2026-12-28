@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync, symlinkSy
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PARTS, pieces, readCopy, writeCopy } from '../src/backup.ts';
 
 /** A port nobody is using, so that two copies can run at once without talking to each other. */
 const freePort = () => new Promise<number>(done => { const s = createServer().listen(0, () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });
@@ -92,6 +93,24 @@ try {
   await call('POST', 'card/plans', { ...plan, id, spread: true }); ok('...unless it is counted month by month', (await call('GET', 'summary')).j.spent === before - 6000);
   r = await call('POST', 'card/plans', { ...plan, monthly: 900 }); ok('installments that add up to less than the price are refused', r.status === 400, r);
   await call('DELETE', `card/plans?id=${id}`); ok('removed: everything is as before', (await call('GET', 'summary')).j.spent === before && (await call('GET', 'card')).j.plans.length === 0);
+  // a copy of everything: downloaded, then put back after the data was changed
+  const readCopyNow = async () => { const info = (await call('GET', 'copy')).j, got: any = { sms: [], entries: [], kv: [] };
+    for (const part of PARTS) for (let after: string | null = ''; after !== null;) { const page: any = (await call('GET', `copy/rows?part=${part}&after=${encodeURIComponent(after)}`)).j; got[part].push(...page.rows); after = page.next; }
+    return { info, text: writeCopy({ made: info.now, ...got }) }; };
+  const send = async (c: any, counts?: any, lastMessage?: string) => { const id = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, '0')).join('');
+    for (const part of PARTS) for (const [n, rows] of pieces(c[part], 2000).entries()) await call('POST', 'restore', { id, part, n, rows });
+    return call('POST', 'restore/commit', { id, counts: counts ?? { sms: c.sms.length, entries: c.entries.length, kv: c.kv.length }, lastMessage }); };
+  const screens = async () => JSON.stringify(await Promise.all(['summary', 'history', 'places', 'config', 'budgets', 'card', 'entries'].map(async p => (await call('GET', p)).j)), (k, v) => (k === 'updatedAt' ? undefined : v));
+  const file = await readCopyNow(), { copy, info } = readCopy(file.text), then = await screens(), theLink = (await call('GET', 'phone')).j.link;
+  ok('a copy holds every message and no way to sign in', copy.sms.length === file.info.counts.sms && copy.sms.length > 5 && !/"(auth|phone|pair:|cache:)/.test(file.text) && !file.text.includes(theLink.split('/').at(-1)), file.info);
+  await call('POST', 'budgets', { category: 'total', amount: 123 }); await call('DELETE', 'places?label=Bakery'); const later = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  r = await send(copy, { sms: copy.sms.length + 1, entries: copy.entries.length, kv: copy.kv.length }, info.lastMessage); ok('a copy that arrived incomplete changes nothing', r.status === 409 && (await call('GET', 'budgets')).j.total === 123, r);
+  const thief = { ...copy, kv: [...copy.kv, ['auth', '{"tokens":["x"]}'], ['phone', '{"key":"x"}'], ['cache:summary', '{}']] };
+  r = await send(thief, undefined, info.lastMessage); ok('restored', r.j.ok, r); ok('...every screen is as it was', await screens() === then);
+  ok("...and the file can't change who is signed in, or the phone's link", (await call('GET', 'phone')).j.link === theLink && (await call('GET', 'config')).status === 200);
+  await call('POST', 'sms', { text: debitSms('15.00', '1111', 'LATE SHOP', later, '800.00'), receivedAt: `${later}T09:00:00` }); const more = (await call('GET', 'copy')).j.counts.sms;
+  await send(copy, undefined, info.lastMessage); ok('a message newer than the copy stays', more === copy.sms.length + 1 && (await call('GET', 'copy')).j.counts.sms === more);
+  r = await call('GET', 'copy', undefined, ''); ok('strangers get no copy', r.status === 401, r); r = await call('POST', 'restore/commit', { id: "x' OR 1", counts: {} }); ok('a wrong id is refused', r.status === 400, r);
   r = await call('POST', 'setup', { password: PASSWORD }); ok('a second device gets its own token', r.j.token && r.j.token !== token, r); r = await call('GET', 'config'); ok('the first token still works', r.status === 200, r);
   for (let i = 0; i < 5; i++) r = await call('POST', 'setup', { password: `guess${i}` }); r = await call('POST', 'setup', { password: PASSWORD }); ok('five wrong passwords lock it', r.status === 429, r);
   r = await call('GET', 'config'); ok('...but signed-in devices keep working', r.status === 200, r);

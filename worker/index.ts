@@ -32,6 +32,9 @@
  *   GET  /api/card                                        ← the credit card: what's due, the next bill so far, installments
  *   GET  /api/card/purchases                              ← card payments an installment plan can belong to
  *   POST /api/card/plans { id?, merchant, total, months, monthly, first, purchase?, replaces?, paidOff?, spread? } · DELETE ?id=…   ← your installments
+ *   GET  /api/copy                                        ← a copy of your data: how much there is, and a stamp that changes with it
+ *   GET  /api/copy/rows?part=sms|entries|kv&after=…       ← its rows, a page at a time · POST /api/copy/done (remembers when)
+ *   POST /api/restore   { id, part, n, rows }             ← one piece of a copy, set aside · POST /api/restore/commit { id, counts, lastMessage }   ← swap it in
  *   GET  /api/config · POST /api/config { bank?, timeZone?, accounts? }   ← your bank, time zone and accounts (Settings → Accounts)
  *   GET  /api/settings · POST /api/settings { salary?, oneOffThreshold? }    ← your money rules + the app's status
  *   POST /api/pair · GET /api/pair                        ← a one-time code to sign in another device { code, until } · is it still unused { open }
@@ -56,6 +59,7 @@ import { categorize, CATEGORIES, withoutCodes } from '../src/categorize/merchant
 import { samePlaces } from '../src/ledger/similar.ts';
 import { fxOf } from '../src/ledger/fees.ts';
 import { accountOf } from '../src/ledger/accounts.ts';
+import { FORMAT, PARTS, PRIVATE_KEYS, PRIVATE_PREFIXES, type Part } from '../src/backup.ts';
 import { isSetUp, accountById, config, cur, hasCard, household, idOf, owedBy, useConfig, type AppConfig } from '../src/config.ts';
 import { POLICY } from '../src/ledger/policy.ts';
 
@@ -511,6 +515,51 @@ function notification(parsed: ReturnType<typeof parseCib>, mine: Entry[], s: Sum
   return { title: `${egp(e.amount)} ${cur()} · ${e.merchant}`, body: e.category };
 }
 
+// ---------- a copy of your data (src/backup.ts) ----------
+
+// keys that never leave in a copy and never come from one (constants, so they can sit in the SQL)
+const PUBLIC_KEY = [...PRIVATE_KEYS.map(k => `key != '${k}'`), ...PRIVATE_PREFIXES.map(p => `substr(key, 1, ${p.length}) != '${p}'`)].join(' AND ');
+// messages and entries go in the order they were saved: two messages of the same second are read in that order
+const COPY_SQL: Record<Part, { rows: string; page: number }> = {
+  sms: { page: 400, rows: "SELECT rowid AS at, json_array(id, received_at, text, parsed, consumed, created_at) AS row FROM sms WHERE rowid > CAST(?1 AS INTEGER) ORDER BY rowid LIMIT ?2" },
+  entries: { page: 400, rows: 'SELECT rowid AS at, json_quote(data) AS row FROM frozen_entries WHERE rowid > CAST(?1 AS INTEGER) ORDER BY rowid LIMIT ?2' },
+  kv: { page: 12, rows: `SELECT key AS at, json_array(key, value) AS row FROM kv WHERE key > ?1 AND ${PUBLIC_KEY} ORDER BY key LIMIT ?2` },
+};
+/** What a copy will hold. The stamp changes when anything does, so a copy made while a month was being closed is made again. */
+async function copyInfo(env: Env) {
+  const [sms, entries, kv, last] = (await env.DB.batch<{ n: number; x: string | null }>([
+    env.DB.prepare("SELECT COUNT(*) AS n, MAX(created_at) || SUM(consumed) AS x FROM sms"),
+    env.DB.prepare('SELECT COUNT(*) AS n, SUM(amount) AS x FROM frozen_entries'),
+    env.DB.prepare(`SELECT COUNT(*) AS n, MAX(updated_at) || SUM(length(value)) AS x FROM kv WHERE ${PUBLIC_KEY}`),
+    env.DB.prepare("SELECT 0 AS n, value AS x FROM kv WHERE key = 'lastCopy'"),
+  ])).map(r => r.results[0]);
+  return { format: FORMAT, now: cairo().slice(0, 16), counts: { sms: sms.n, entries: entries.n, kv: kv.n }, stamp: [sms, entries, kv].map(r => `${r.n}:${r.x}`).join('|'), last: last?.x ? JSON.parse(last.x) as string : null };
+}
+/** Put a copy in place of what's here: everything at once, or nothing. Messages newer than the copy's last one stay. */
+async function restore(env: Env, b: { id?: string; counts?: Record<Part, number>; lastMessage?: string }): Promise<Response> {
+  const id = String(b?.id ?? ''), at = `restore:${id}:`;
+  if (!/^[0-9a-f]{16}$/.test(id) || !b.counts) return json({ error: 'id and counts are required' }, 400);
+  const got = await env.DB.prepare(`SELECT substr(key, ?2, instr(substr(key, ?2), ':') - 1) AS part, SUM(CASE WHEN json_valid(value) THEN json_array_length(value) ELSE -1000000 END) AS n
+    FROM kv WHERE substr(key, 1, ?2 - 1) = ?1 GROUP BY part`).bind(at, at.length + 1).all<{ part: string; n: number }>();
+  const n = Object.fromEntries(got.results.map(r => [r.part, r.n]));
+  if (PARTS.some(p => (n[p] ?? 0) !== b.counts![p]) || !n.kv) return json({ error: "The copy didn't arrive completely, so nothing was changed. Try again." }, 409);
+  const from = (p: Part) => `FROM kv AS r, json_each(r.value) AS v WHERE substr(r.key, 1, ${at.length + p.length + 1}) = '${at}${p}:' ORDER BY CAST(substr(r.key, ${at.length + p.length + 2}) AS INTEGER), v.key`;   // id is checked above
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sms WHERE received_at <= ?').bind(String(b.lastMessage ?? '')),
+    env.DB.prepare(`INSERT OR REPLACE INTO sms (id, received_at, text, parsed, consumed, created_at)
+      SELECT json_extract(v.value, '$[0]'), json_extract(v.value, '$[1]'), json_extract(v.value, '$[2]'), json_extract(v.value, '$[3]'), COALESCE(json_extract(v.value, '$[4]'), 0), COALESCE(json_extract(v.value, '$[5]'), CURRENT_TIMESTAMP) ${from('sms')}`),
+    env.DB.prepare('UPDATE sms SET consumed = 0 WHERE received_at > ?').bind(String(b.lastMessage ?? '')),   // the copy's closed months don't cover these
+    env.DB.prepare('DELETE FROM frozen_entries'),
+    env.DB.prepare(`INSERT INTO frozen_entries (id, date, month, account, type, amount, category, merchant, one_off, data)
+      SELECT json_extract(v.value, '$.id'), json_extract(v.value, '$.date'), substr(json_extract(v.value, '$.date'), 1, 7), json_extract(v.value, '$.account'), json_extract(v.value, '$.type'), json_extract(v.value, '$.amount'),
+        json_extract(v.value, '$.category'), json_extract(v.value, '$.merchant'), CASE WHEN json_extract(v.value, '$.oneOff') THEN 1 ELSE 0 END, v.value ${from('entries')}`),
+    env.DB.prepare(`DELETE FROM kv WHERE ${PUBLIC_KEY}`),
+    env.DB.prepare(`INSERT OR REPLACE INTO kv (key, value) SELECT key, value FROM (SELECT json_extract(v.value, '$[0]') AS key, json_extract(v.value, '$[1]') AS value ${from('kv')}) WHERE ${PUBLIC_KEY}`),
+    env.DB.prepare("DELETE FROM kv WHERE key LIKE 'cache:%' OR key LIKE 'restore:%'"),
+  ]);
+  return json({ ok: true });
+}
+
 // ---------- routes ----------
 
 export default {
@@ -749,6 +798,31 @@ export default {
         return json({ ok: true, id });
       }
 
+      if (route === 'GET /api/copy') return json(await copyInfo(env));
+
+      if (route === 'GET /api/copy/rows') {
+        const part = COPY_SQL[url.searchParams.get('part') as Part];
+        if (!part) return json({ error: 'part must be sms, entries or kv' }, 400);
+        // rows leave as the text the database made: nothing is parsed here
+        const { results } = await env.DB.prepare(part.rows).bind(url.searchParams.get('after') ?? '', part.page).all<{ at: string | number; row: string }>();
+        return new Response(`{"rows":[${results.map(r => r.row).join(',')}],"next":${results.length === part.page ? JSON.stringify(String(results.at(-1)!.at)) : 'null'}}`, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+      }
+
+      if (route === 'POST /api/copy/done') { await putKv(env, 'lastCopy', cairo().slice(0, 16)); return json({ ok: true }); }
+
+      if (route === 'POST /api/restore') {
+        const b = await req.json<{ id: string; part: Part; n: number; rows: string }>();
+        if (!/^[0-9a-f]{16}$/.test(b?.id) || !PARTS.includes(b.part) || !Number.isInteger(b.n) || b.n < 0 || b.n > 999 || typeof b.rows !== 'string' || !b.rows.startsWith('[') || b.rows.length > 1_500_000)
+          return json({ error: 'id, part, n and rows are required' }, 400);
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM kv WHERE key LIKE 'restore:%' AND substr(key, 1, 24) != ?").bind(`restore:${b.id}`),   // an earlier try that never finished
+          env.DB.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').bind(`restore:${b.id}:${b.part}:${b.n}`, b.rows),
+        ]);
+        return json({ ok: true });
+      }
+
+      if (route === 'POST /api/restore/commit') return await restore(env, await req.json());
+
       if (route === 'GET /api/config') return json(config());
 
       if (route === 'POST /api/config') {
@@ -809,17 +883,18 @@ export default {
       }
 
       if (route === 'GET /api/settings') {
-        const [last, cards, holdings, lastTest] = await Promise.all([
+        const [last, cards, holdings, lastTest, lastCopy] = await Promise.all([
           env.DB.prepare('SELECT received_at FROM sms ORDER BY received_at DESC LIMIT 1').first<{ received_at: string }>(),
           env.DB.prepare("SELECT json_extract(parsed, '$.card') AS card, COUNT(*) AS n FROM sms WHERE json_extract(parsed, '$.effect') NOT IN ('info', 'ignore') GROUP BY card").all<{ card: string | null; n: number }>(),
           getKvOr<Holdings>(env, 'holdings', { holdings: [], prices: {} }),
           getKvOr<string | null>(env, 'lastTest', null),
+          getKvOr<string | null>(env, 'lastCopy', null),
         ]);
         const latest = (acc: string) => state.anchors.filter(a => a.account === acc).sort((a, b) => a.at.localeCompare(b.at)).at(-1) ?? null;
         return json({
           policy: { salary: POLICY.salary, oneOffThreshold: POLICY.oneOffThreshold, ...state.policy },
           defaults: { salary: POLICY.salary, oneOffThreshold: POLICY.oneOffThreshold },
-          lastTest, unknownCards: cards.results.filter(c => c.card && !config().accounts.some(a => a.numbers.includes(c.card!))).map(c => ({ last4: c.card!, count: c.n })),
+          lastTest, lastCopy, unknownCards: cards.results.filter(c => c.card && !config().accounts.some(a => a.numbers.includes(c.card!))).map(c => ({ last4: c.card!, count: c.n })),
           lastSms: last?.received_at ?? null, coverage: state.coverage,
           anchors: { current: latest(idOf('current')), credit: latest(idOf('credit')) },
           pricesAt: Object.values(holdings.prices).map(p => p.at).sort().at(-1) ?? null,
