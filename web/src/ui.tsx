@@ -3,7 +3,7 @@ import { render, type ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   ArrowDownLeft, ArrowLeftRight, HeartHandshake, HeartPulse, ArrowUpRight, Banknote, Briefcase, Car, Check, ChevronDown, ChevronRight, CloudOff, CreditCard, CupSoda, Film, HandCoins, House, Landmark,
-  Package, Percent, Repeat, Shirt, ShoppingBag, ShoppingCart, Smartphone, Sparkles, Tag, TrendingUp, Users, Utensils, Wallet, X,
+  GraduationCap, Package, Percent, Plane, Repeat, Scissors, Shirt, ShoppingBag, ShoppingCart, Smartphone, Sparkles, Tag, TrendingUp, Users, Utensils, Wallet, X,
 } from 'lucide-preact';
 import { api, loaded, onLoaded } from './api.ts';
 import { useKept } from './nav.ts';
@@ -43,14 +43,14 @@ const ICONS: Record<string, typeof Utensils> = {
   'Bank Fees': CreditCard, Cash: Banknote, 'Sent via InstaPay': ArrowUpRight, 'Received via InstaPay': ArrowDownLeft, Family: Users,
   Household: House, Investing: TrendingUp, Salary: Briefcase, 'Extra work': Briefcase, 'Paid back by friends': HandCoins,
   'Wallet top-ups': Wallet, Transfer: ArrowLeftRight, 'Household payback': ArrowLeftRight, 'Settled with people': ArrowLeftRight,
-  Interest: Percent, 'Other income': ArrowDownLeft, Charity: HeartHandshake, Health: HeartPulse,
+  Interest: Percent, 'Other income': ArrowDownLeft, Charity: HeartHandshake, Health: HeartPulse, 'Beauty & Care': Scissors, Education: GraduationCap, Travel: Plane,
 };
 const AUTO = '__auto';
 // each category keeps one hue, on a pale tile: recognised by colour before it's read. Money the bank moves stays grey.
 const HUES: Record<string, number> = {
   'Food & Drinks': 28, 'Food Delivery': 8, Groceries: 140, Transport: 212, Shopping: 322, Clothing: 286, Subscriptions: 255, 'Bills & Phone': 190,
   Entertainment: 345, Shipping: 40, 'Government & Fees': 225, Cash: 100, 'Sent via InstaPay': 268, 'Received via InstaPay': 160, Family: 14, Household: 172,
-  Investing: 200, Salary: 152, 'Extra work': 152, 'Paid back by friends': 125, Interest: 165, 'Other income': 160, Charity: 350, Health: 0, 'Wallet top-ups': 238,
+  Investing: 200, Salary: 152, 'Extra work': 152, 'Paid back by friends': 125, Interest: 165, 'Other income': 160, Charity: 350, Health: 0, 'Beauty & Care': 304, Education: 62, Travel: 182, 'Wallet top-ups': 238,
 };
 export function CatIcon({ category, size = 18 }: { category: string; size?: number }) {
   const I = category === AUTO ? Sparkles : ICONS[category] ?? Tag;

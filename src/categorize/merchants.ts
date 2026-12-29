@@ -9,7 +9,7 @@ import { otherKind, suggestCategory } from './suggest.ts';
 export const CATEGORIES = [
   'Food & Drinks', 'Food Delivery', 'Groceries', 'Transport', 'Shopping', 'Clothing', 'Subscriptions',
   'Bills & Phone', 'Entertainment', 'Shipping', 'Government & Fees', 'Bank Fees',
-  'Health', 'Charity', 'Investing', 'Cash', 'Sent via InstaPay', 'Wallet top-ups', 'Family', 'Household', 'Paid back by friends', 'Uncategorized',
+  'Health', 'Beauty & Care', 'Education', 'Travel', 'Charity', 'Investing', 'Cash', 'Sent via InstaPay', 'Wallet top-ups', 'Family', 'Household', 'Paid back by friends', 'Uncategorized',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -85,26 +85,27 @@ const AREAS = new Set(`CAIRO GIZA ALEX ALEXANDRIA MAADI DEGLA ZAYED OCTOBER OCT 
 const AREA_STARTS = new Set([...AREAS].flatMap(a => Array.from({ length: Math.max(0, a.length - 2) }, (_, i) => a.slice(0, i + 3)))); // an area cut short
 const STREETS = new Set('NEW CITY MALL CENTER CENTRE CLUB AIRPORT PLAZA PARK SQUARE ST STREET RD ROAD AVE DISTRICT COMPOUND WALK GATE TOWER EL AL OF THE FIFTH FIRST NORTH SOUTH EAST WEST SHEIKH PORT SAID KAFR BENI SUEF MARSA AIN CROSS DESERT TH'.split(' '));
 const BRANCH = /^(?:\d+|\p{L}|BR|BRANCH|POS|NO|UNIT|EG|EGY|EGYPT|SAE|LLC|LTD|INC|CO|COM|ONLINE|APP|WEB)$/u;
-// kinds that go together: a clothes shop may say "shoes" or "sports shop"
-const near = (a: Category | undefined, b: Category) => a === b || (/^(?:Shopping|Clothing)$/.test(a ?? '') && /^(?:Shopping|Clothing)$/.test(b));
+// kinds that go together: a clothes shop may say "shoes" or "sports shop", a bus company "travel"
+const TOGETHER = [/^(?:Shopping|Clothing|Beauty & Care)$/, /^(?:Transport|Travel)$/];
+const near = (a: Category | undefined, b: Category) => a === b || TOGETHER.some(k => k.test(a ?? '') && k.test(b));
 
 const ARTICLE = /^(?:EL|AL|THE|\p{L}{1,2}|\d+)$/u;
 /** Company names that come before a chain's own. */
 const OWNERS = /^(?:MAF|GOOGLE|FAWRY|VALU|AMERICANA|MANSOUR|ALSHAYA|AZADEA|EGYPT|EGYPTIAN|CAIRO|HYPER|EXPRESS|ONLINE|NEW)$/;
 // apps and websites, which aren't inside another shop: "Kiosk Carrefour Maadi" is a kiosk
-const ANYWHERE = new Set<Category>(['Subscriptions', 'Food Delivery', 'Bills & Phone', 'Entertainment', 'Shipping', 'Government & Fees', 'Investing', 'Charity', 'Uncategorized']);
+const ANYWHERE = new Set<Category>(['Subscriptions', 'Food Delivery', 'Bills & Phone', 'Entertainment', 'Shipping', 'Government & Fees', 'Investing', 'Charity', 'Travel', 'Education', 'Uncategorized']);
 
 /** Is this spelling, found at words i to j, really the chain? `cut`: the bank cut the name, so more may have followed. */
 function fits({ chain, how }: Spelling, w: string[], i: number, j: number, cut: boolean): boolean {
   const c = chain.category, more = w.slice(j).join(' ');
-  const other = (text: string) => (otherKind(text) && !(c === 'Transport' && /TRAVEL|TOUR/.test(text))) || (suggestCategory(text) === 'Health' && c !== 'Health' && c !== 'Charity');
+  const other = (text: string) => (otherKind(text) && suggestCategory(text) !== c && !(c === 'Transport' && suggestCategory(text) === 'Travel')) || (suggestCategory(text) === 'Health' && c !== 'Health' && c !== 'Charity');
   if (!how) return c === 'Uncategorized' || (chain.own && !other(more)) || (!other(more) && (!i || (ANYWHERE.has(c) ? !suggestCategory(w.slice(0, i).join(' ')) || near(suggestCategory(w.slice(0, i).join(' ')), c)
     : w.slice(0, i).every(x => ARTICLE.test(x) || OWNERS.test(x) || near(suggestCategory(x), c)))));
   if (!w.slice(0, i).every(x => (how === '^' ? ARTICLE : /^(?:\p{L}|\d+)$/u).test(x))) return false;
   if (how === '^') return !other(more) && (!suggestCategory(more) || near(suggestCategory(more), c));
   const rest = w.slice(j); if (!rest.length) return !cut;
   const branch = (x: string, last: boolean) => AREAS.has(x) || (last && cut && AREA_STARTS.has(x));
-  const plain = rest.filter((x, k) => !BRANCH.test(x) && !branch(x, k === rest.length - 1) && !near(suggestCategory(x), c));
+  const plain = rest.filter((x, k) => !BRANCH.test(x) && !branch(x, k === rest.length - 1) && (other(x) || !near(suggestCategory(x), c)));   // (cosmetics go with a clothes shop, a salon doesn't)
   return plain.every(x => STREETS.has(x)) && (!plain.length || rest.some((x, k) => branch(x, k === rest.length - 1)));
 }
 

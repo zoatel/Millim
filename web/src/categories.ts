@@ -1,7 +1,7 @@
 // The categories you can pick in the app (same names the server uses: src/categorize/merchants.ts).
 export const CATEGORY_CHOICES = [
   'Food & Drinks', 'Food Delivery', 'Groceries', 'Transport', 'Shopping', 'Clothing', 'Subscriptions', 'Bills & Phone',
-  'Entertainment', 'Shipping', 'Government & Fees', 'Bank Fees', 'Health', 'Charity', 'Investing', 'Cash', 'Sent via InstaPay',
+  'Entertainment', 'Shipping', 'Government & Fees', 'Bank Fees', 'Health', 'Beauty & Care', 'Education', 'Travel', 'Charity', 'Investing', 'Cash', 'Sent via InstaPay',
   'Wallet top-ups', 'Family', 'Household', 'Paid back by friends', 'Uncategorized',
 ];
 export const INCOME_CHOICES = ['Salary', 'Extra work', 'Interest', 'Family', 'Received via InstaPay', 'Other income'];

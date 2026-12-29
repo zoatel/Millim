@@ -1,6 +1,14 @@
 {
   "changes": [
     {
+      "version": 3,
+      "date": "2026-12-29",
+      "what": [
+        "Three new categories: Education, Travel, and Beauty & Care",
+        "Airlines, hotels and booking sites, courses, and cosmetics shops go there by themselves"
+      ]
+    },
+    {
       "version": 2,
       "date": "2026-12-29",
       "what": [

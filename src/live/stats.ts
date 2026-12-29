@@ -1,7 +1,7 @@
 /** "Usual month" figures from closed (statement-covered) months. Used when closing months and by the Worker. */
 import { inUse } from '../config.ts';
 /** Raise it when Millim learns new places or categories: the usual amounts are then worked out again. */
-export const STATS_VERSION = 3;
+export const STATS_VERSION = 4;
 export interface Stats { v?: number; months: number; average: number; typical: number; categories: Record<string, number> } // categories: usual per month, without one-offs
 export interface StatRow { month: string; type: string; category: string; amount: number; oneOff: boolean }
 

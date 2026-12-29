@@ -114,7 +114,7 @@ const FIGURE = s => Font.semiboldRoundedSystemFont(s), FIGURE2 = s => Font.mediu
 // SF Symbol per category (same mapping as the web app)
 const SYMBOL = {
   'Food & Drinks': 'fork.knife', 'Food Delivery': 'takeoutbag.and.cup.and.straw', Groceries: 'cart', Transport: 'car', Shopping: 'bag', Clothing: 'tshirt', Subscriptions: 'repeat',
-  'Bills & Phone': 'iphone', Entertainment: 'film', Shipping: 'shippingbox', 'Government & Fees': 'building.columns', 'Bank Fees': 'creditcard', Cash: 'banknote', Health: 'cross.case', Charity: 'heart',
+  'Bills & Phone': 'iphone', Entertainment: 'film', Shipping: 'shippingbox', 'Government & Fees': 'building.columns', 'Bank Fees': 'creditcard', Cash: 'banknote', Health: 'cross.case', 'Beauty & Care': 'scissors', Education: 'graduationcap', Travel: 'airplane', Charity: 'heart',
   'Sent via InstaPay': 'arrow.up.right', 'Received via InstaPay': 'arrow.down.left', 'Paid back by friends': 'arrow.down.left', 'Other income': 'arrow.down.left', 'Wallet top-ups': 'wallet.pass',
   'Settled with people': 'arrow.left.arrow.right', Family: 'person.2', Household: 'house', Investing: 'chart.line.uptrend.xyaxis', Salary: 'briefcase', 'Extra work': 'briefcase', Interest: 'percent',
 };
