@@ -7,7 +7,7 @@ Apple only accepts shortcuts signed by an iPhone or a Mac, so it has to be made 
 
 ## Make it (on an iPhone, once)
 
-1. Make **Millim SMS** by hand as in `docs/iphone-setup.md`, step 2, with your own link. Run it: "Millim is connected ✓".
+1. Make **Millim SMS** as in `docs/iphone-setup.md`, "Making the shortcut by hand", with your own link. Run it: "Millim is connected ✓".
 2. Open the shortcut's details (ⓘ) and tap **Setup** → **Add New Question**.
    - Choose the **Text** action.
    - Question: `Paste your private link from Millim (Settings, iPhone shortcut)`.

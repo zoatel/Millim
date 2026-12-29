@@ -5,12 +5,14 @@
  * Pure: takes the text of each PDF (pdfLayout.ts, or pdftotext -layout). Used by the setup and the Statements screen.
  */
 import { checkPeriod, parseCibDebitStatement, type DebitPeriod, type DebitTxn } from './cibDebit.ts';
-import { checkCredit, parseCibCreditStatement, type CreditStatement } from './cibCredit.ts';
+import { checkCredit, readCredit, type CreditStatement } from './cibCredit.ts';
+import { dayAfter, plainText, r2 } from './text.ts';
 
 export interface StatementFile {
   name: string;
   kind: 'debit' | 'credit' | 'unknown';
-  problem?: string;                 // why it can't be used, in a sentence. Without one, everything in it adds up
+  problem?: string;                 // why it can't be used, in a sentence. Without one, everything kept from it adds up
+  left?: string;                    // it's used, but a part of it isn't: which, and why
   months: string[];                 // the months it touches
   lines: number;
   account?: string;                 // last 4 digits of the account number or the card
@@ -34,38 +36,65 @@ export interface Combined {
   used: string[];                              // names of the files that count
 }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const monthName = (ym: string) => `${NAMES[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
-const nextDay = (d: string) => new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10);
 export const nextMonth = (ym: string) => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 1)).toISOString().slice(0, 7);
 const lastDay = (ym: string) => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).toISOString().slice(0, 10);
 export const listOf = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const monthsBetween = (a: string, b: string) => { const out: string[] = []; for (let m = a; m <= b; m = nextMonth(m)) out.push(m); return out; };
 const uniq = <T>(xs: T[]) => [...new Set(xs)];
 
-/** Read one file. It's used only if every period or statement in it agrees with the bank's own totals. */
-export function readStatement(name: string, text: string, { currency = 'EGP' } = {}): StatementFile {
-  const no = (problem: string): StatementFile => ({ name, kind: 'unknown', months: [], lines: 0, problem });
-  if (text.replace(/\s/g, '').length < 40) return no('This PDF has no text in it, only pictures (a scan or a photo). Download the statement itself from CIB Online Banking.');
+const AGAIN = 'Download it again from CIB Online Banking, as a PDF.';
+const monthsOf = (p: DebitPeriod) => monthsBetween(dayAfter(p.from).slice(0, 7), p.until.slice(0, 7));
 
-  if (/Type of Credit Card|Card Number/.test(text)) {
-    const credit = parseCibCreditStatement(text);
-    if (!credit.length) return no('This looks like a credit card statement, but its opening and closing balances weren\'t found.');
-    const wrong = credit.flatMap(s => { const w = checkCredit(s); return w.length ? [`${monthName(s.month)}: ${listOf(w)}`] : []; });
-    return { name, kind: 'credit', months: uniq(credit.map(s => s.month)), lines: credit.reduce((t, s) => t + s.txns.length, 0), account: credit.at(-1)!.card, credit,
-      ...(wrong.length ? { problem: `It doesn't add up, so it isn't used. ${wrong.slice(0, 3).join('. ')}.` } : {}) };
+/**
+ * Read one file. Each month in it stands on its own: it's used only if it agrees with the bank's own totals, and one
+ * that doesn't is left out without losing the others.
+ */
+export function readStatement(name: string, raw: string, { currency = 'EGP' } = {}): StatementFile {
+  const no = (problem: string): StatementFile => ({ name, kind: 'unknown', months: [], lines: 0, problem });
+  const text = plainText(raw), solid = text.replace(/\s/g, '');
+  if (solid.length < 40) return no('This PDF has no text in it, only pictures (a scan or a photo). Download the statement itself from CIB Online Banking.');
+  if ((solid.match(/[\p{L}\p{N}\p{P}\p{S}]/gu)?.length ?? 0) < solid.length * 0.7) return no(`The letters in this PDF are scrambled, so it can't be read. ${AGAIN}`);
+
+  const card = readCredit(text), account = parseCibDebitStatement(text);
+  const foreign: string[] = [], bad: { month?: string; why: string }[] = [...card.broken];
+  const credit = card.statements.filter(s => { const w = checkCredit(s); if (w.length) bad.push({ month: s.month, why: listOf(w.slice(0, 2)) }); return !w.length; });
+  const periods = account.periods.filter(p => {
+    if (p.info?.iban && p.info.iban.slice(4, 8) !== '0010') { foreign.push('This is another bank\'s statement. Only CIB statements can be read for now.'); return false; }
+    if (p.info?.currency && p.info.currency !== currency) { foreign.push(`This account is in ${p.info.currency}. Only ${currency} accounts can be read for now.`); return false; }
+    const w = checkPeriod(p); if (w.length) bad.push({ month: p.until.slice(0, 7), why: listOf(w.slice(0, 2)) });
+    return !w.length;
+  });
+  if (account.periods.length) for (const month of account.stray) bad.push({ month, why: 'the page with its opening balance is missing' });
+  const reasons = uniq(bad.map(b => `${b.month ? `${monthName(b.month)}: ` : ''}${b.why}`));
+
+  if (!credit.length && !periods.length) {
+    if (foreign.length) return no(foreign[0]);
+    if (reasons.length) return no(`It doesn't add up, so it isn't used. ${reasons.slice(0, 3).join('. ')}. ${AGAIN}`);
+    if (/Type of Credit Card|Card Number|Card Limit/i.test(text)) return no('This looks like a credit card statement, but its opening and closing balances weren\'t found.');
+    if (/Account Number|IBAN/i.test(text)) return no('This looks like an account statement, but its opening balance wasn\'t found.');
+    if (/كشف حساب|رقم الحساب|رقم البطاقة|الرصيد/.test(text)) return no('This looks like a statement in Arabic. Only CIB\'s English statements can be read for now.');
+    return no('This doesn\'t look like a CIB account or credit card statement.');
   }
-  if (/Account Number|IBAN/.test(text)) {
-    const { periods, info } = parseCibDebitStatement(text);
-    if (info.iban && info.iban.slice(4, 8) !== '0010') return no('This is another bank\'s statement. Only CIB statements can be read for now.');
-    if (info.currency && info.currency !== currency) return no(`This account is in ${info.currency}. Only ${currency} accounts can be read for now.`);
-    if (!periods.length) return no('This looks like an account statement, but its opening balance wasn\'t found.');
-    const wrong = periods.flatMap(p => { const w = checkPeriod(p); return w.length ? [`${monthName(p.until.slice(0, 7))}: ${listOf(w)}`] : []; });
-    return { name, kind: 'debit', months: uniq(periods.flatMap(p => monthsBetween(nextDay(p.from).slice(0, 7), p.until.slice(0, 7)))), lines: periods.reduce((t, p) => t + p.txns.length, 0),
-      account: info.account?.slice(-4), periods, ...(wrong.length ? { problem: `It doesn't add up, so it isn't used. ${wrong.slice(0, 3).join('. ')}.` } : {}) };
+  const left = [...reasons.slice(0, 2).map(r => `Left out: ${r}.`), ...(reasons.length > 2 ? [`${reasons.length - 2} more left out.`] : []), ...(reasons.length ? ['The rest of this file is used.'] : []), ...uniq(foreign).map(f => `Another account in it is left out. ${f}`)];
+  return { name, kind: periods.length ? 'debit' : 'credit', months: uniq([...periods.flatMap(monthsOf), ...credit.map(s => s.month)]),
+    lines: [...periods, ...credit].reduce((t, x) => t + x.txns.length, 0), account: periods.at(-1)?.info?.account?.slice(-4) ?? credit.at(-1)?.card,
+    ...(periods.length ? { periods } : {}), ...(credit.length ? { credit } : {}), ...(left.length ? { left: left.join(' ') } : {}) };
+}
+
+/** What one file has about one account or one card. */
+interface Part { file: string; key: string; digits: string[]; months: string[]; lines: number; periods: DebitPeriod[]; credit: CreditStatement[] }
+function partsOf(files: StatementFile[], kind: 'periods' | 'credit'): Part[] {
+  const out = new Map<string, Part>();
+  for (const f of files) for (const x of f[kind] ?? []) {
+    const own = 'month' in x ? x.card : x.info?.account, key = own ?? '', id = `${f.name}|${files.indexOf(f)}|${key}`;
+    const p = out.get(id) ?? { file: f.name, key, digits: own ? [own.slice(-4)] : [], months: [], lines: 0, periods: [], credit: [] };
+    if ('month' in x) { p.credit.push(x); p.months.push(x.month); }
+    else { p.periods.push(x); p.months.push(...monthsOf(x)); p.digits = uniq([...p.digits, ...x.txns.flatMap(t => t.card ?? [])]); }
+    p.lines += x.txns.length; out.set(id, p);
   }
-  return no('This doesn\'t look like a CIB account or credit card statement.');
+  return [...out.values()];
 }
 
 /**
@@ -73,26 +102,39 @@ export function readStatement(name: string, text: string, { currency = 'EGP' } =
  * `have`: the months already stored, so they aren't called missing.
  */
 export function combineStatements(files: StatementFile[], mine: { current?: string[]; credit?: string[] } = {}, have: { debit?: string[]; credit?: string[] } = {}): Combined {
-  const good = files.filter(f => !f.problem && f.kind !== 'unknown'), notes: string[] = [];
-  const debitFiles = oneAccount(good.filter(f => f.kind === 'debit'), mine.current, 'account', notes, f => f.months.at(-1)!);
-  const creditFiles = oneAccount(good.filter(f => f.kind === 'credit'), mine.credit, 'credit card', notes, f => f.months.at(-1)!);
+  const good = files.filter(f => !f.problem), notes: string[] = [];
+  const accountParts = oneAccount(partsOf(good, 'periods'), mine.current, 'account', notes), cardParts = oneAccount(partsOf(good, 'credit'), mine.credit, 'credit card', notes);
+  const apart = (a: string, b: string, what: string) => notes.push(`${what} for ${a} and ${b} don't follow on from each other: the second doesn't start with the balance the first ends with.`);
 
   // current account: periods end to end make a stretch of days; the calendar months fully inside it count
-  const periods = [...new Map(debitFiles.flatMap(f => f.periods!).sort((a, b) => a.txns.length - b.txns.length).map(p => [`${p.from} ${p.until}`, p])).values()]
+  const periods = [...new Map(accountParts.flatMap(f => f.periods).sort((a, b) => a.txns.length - b.txns.length).map(p => [`${p.from} ${p.until}`, p])).values()]
     .sort((a, b) => a.from.localeCompare(b.from) || b.until.localeCompare(a.until));
   const debit: Record<string, DebitTxn[]> = {}, part = new Set<string>();
   let stretch: DebitPeriod[] = [];
   const close = () => {
     if (!stretch.length) return;
-    const first = nextDay(stretch[0].from), last = stretch.at(-1)!.until;
-    for (const m of monthsBetween(first.slice(0, 7), last.slice(0, 7))) {
-      if (first <= `${m}-01` && last >= lastDay(m)) debit[m] = stretch.flatMap(p => p.txns).filter(t => t.date.startsWith(m)); else part.add(m);
+    let first = dayAfter(stretch[0].from), last = stretch.at(-1)!.until;
+    // the oldest statement starts at 0.00 inside a month: a new account, and there's nothing before it
+    if (stretch[0] === periods[0] && !periods[0].opening && !first.endsWith('-01') && !have.debit?.some(m => m < first.slice(0, 7))) {
+      notes.push(`Your account starts at 0.00 on ${+first.slice(8)} ${monthName(first.slice(0, 7))}, so that month counts from there.`);
+      first = `${first.slice(0, 7)}-01`;
     }
+    // one statement over several months with nothing at its end: its date may be the day it was made, not its last day
+    const end = stretch.at(-1)!, lastLine = end.txns.at(-1)?.date.slice(0, 7);
+    if (lastLine && monthsOf(end).length > 1 && lastLine < last.slice(0, 7)) last = lastDay(lastLine);
+    for (const m of monthsBetween(first.slice(0, 7), stretch.at(-1)!.until.slice(0, 7))) if (first <= `${m}-01` && last >= lastDay(m)) debit[m] = []; else part.add(m);
+    // a line dated outside its own statement still belongs to that statement
+    for (const p of stretch) for (const t of p.txns) { const start = dayAfter(p.from), on = t.date < start ? start : t.date > p.until ? p.until : t.date; debit[on.slice(0, 7)]?.push(t); }
     stretch = [];
   };
-  for (const p of periods) {
+  for (let p of periods) {
     const end = stretch.at(-1);
     if (end && p.until <= end.until) continue;                          // already inside a longer period
+    if (end && p.from < end.until) {                                    // an overlap: only the later days, if both have the same balance where they meet
+      const later = p.txns.filter(t => t.date > end.until), met = r2(p.opening + p.txns.reduce((t, x) => t + (x.date > end.until ? 0 : x.amount), 0));
+      if (end.closing !== undefined && Math.abs(met - end.closing) < 0.005) p = { ...p, from: end.until, opening: met, txns: later };
+    }
+    if (end && p.from === end.until && end.closing !== undefined && Math.abs(p.opening - end.closing) > 0.005) apart(monthName(end.until.slice(0, 7)), monthName(dayAfter(p.from).slice(0, 7)), 'The account statements');
     if (end && p.from !== end.until) close();                           // a hole, or an overlap that can't be joined
     stretch.push(p);
   }
@@ -100,8 +142,15 @@ export function combineStatements(files: StatementFile[], mine: { current?: stri
   for (const m of part) if (debit[m]) part.delete(m);
 
   // credit card: one statement per month
-  const credit = [...new Map(creditFiles.flatMap(f => f.credit!).map(s => [s.month, s])).values()].sort((a, b) => a.month.localeCompare(b.month));
+  const byMonth = new Map<string, CreditStatement>();
+  for (const s of cardParts.flatMap(f => f.credit)) {
+    const other = byMonth.get(s.month);
+    if (other && (other.closing !== s.closing || other.txns.length !== s.txns.length)) notes.push(`There are two different credit card statements for ${monthName(s.month)}. The ${s.txns.length >= other.txns.length ? 'one with more lines' : 'first one'} is used.`);
+    if (!other || s.txns.length >= other.txns.length) byMonth.set(s.month, s);
+  }
+  const credit = [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
   while (credit.length > 1 && !credit[0].txns.length && !credit[0].closing) credit.shift();      // before the card was used
+  credit.forEach((s, i) => { const b = credit[i - 1]; if (b && nextMonth(b.month) === s.month && Math.abs(b.closing - s.opening) > 0.005) apart(monthName(b.month), monthName(s.month), 'The credit card statements'); });
 
   const dm = Object.keys(debit).sort(), cm = credit.map(s => s.month);
   if (part.size) notes.push(`${listOf([...part].sort().map(monthName))} ${part.size > 1 ? 'aren\'t whole months' : 'isn\'t a whole month'} in your account statements, so ${part.size > 1 ? 'they\'re' : 'it\'s'} left out for now.`);
@@ -114,28 +163,34 @@ export function combineStatements(files: StatementFile[], mine: { current?: stri
   if (!have.debit?.length && dm.length && cm.length && dm[0] > cm[0]) notes.push(`Your account statements start in ${monthName(dm[0])}. Add earlier ones to complete the months before it.`);
 
   const txns = dm.flatMap(m => debit[m]);
-  return { debit, credit, notes, used: [...debitFiles, ...creditFiles].map(f => f.name),
-    found: { accountNumbers: uniq([...uniq(txns.map(t => t.card).filter((c): c is string => !!c)).reverse(), ...debitFiles.map(f => f.account).filter((a): a is string => !!a)]),
+  return { debit, credit, notes: uniq(notes), used: uniq([...accountParts, ...cardParts].map(p => p.file)),
+    found: { accountNumbers: uniq([...uniq(txns.map(t => t.card).filter((c): c is string => !!c)).reverse(), ...accountParts.flatMap(p => (p.key ? [p.key.slice(-4)] : []))]),
       cardNumbers: uniq(credit.map(s => s.card).filter((c): c is string => !!c)).reverse(),
       creditLimit: credit.at(-1)?.limit, dueDay: usualDay(credit.map(s => s.dueDate)), closesOn: closingDay(credit), salary: findSalary(debit) } };
 }
 
-/** One account and one card are followed. With several, the one you set up, or else the one with the latest statement. */
-function oneAccount(files: StatementFile[], mine: string[] | undefined, what: string, notes: string[], latest: (f: StatementFile) => string): StatementFile[] {
-  const groups = new Map<string, StatementFile[]>();
-  for (const f of files) {
-    // a replaced card carries on from the old one's balance: the same card, with new digits
-    const joined = f.kind !== 'credit' ? undefined : [...groups].find(([, l]) => l.some(g => follows(g.credit!, f.credit!) || follows(f.credit!, g.credit!)))?.[0];
-    const key = joined ?? f.account ?? '';
-    groups.set(key, [...(groups.get(key) ?? []), f]);
-  }
-  const all = [...groups.values()], known = mine?.length ? all.filter(l => l.some(f => !f.account || mine.includes(f.account))) : all;
-  const keep = known.sort((a, b) => b.map(latest).sort().at(-1)!.localeCompare(a.map(latest).sort().at(-1)!) || b.length - a.length)[0] ?? [];
-  const left = uniq(all.filter(l => l !== keep).flat().map(f => f.account ?? '?'));
-  if (left.length) notes.push(mine?.length ? `The statements for ••${listOf(left)} are left out: that ${what} isn't in your setup.` : `One ${what} is followed for now, so the statements for ••${left.join(' and ••')} are left out.`);
+/** One account and one card are followed. With several, the one you set up, or else the one with the latest statement (then the busiest). */
+function oneAccount(parts: Part[], mine: string[] | undefined, what: string, notes: string[]): Part[] {
+  const groups = new Map<string, Part[]>();
+  for (const p of parts) groups.set(p.key, [...(groups.get(p.key) ?? []), p]);
+  let all = [...groups.values()];
+  // a replaced card carries on from the old one's balance: the same card, with new digits
+  for (let pair: Part[][] | undefined; (pair = all.flatMap(a => all.filter(b => a !== b && carriesOn(a, b)).map(b => [a, b]))[0]);) all = [...all.filter(l => !pair!.includes(l)), pair.flat()];
+
+  const known = mine?.length ? all.filter(l => l.some(p => !p.digits.length || p.digits.some(d => mine.includes(d)))) : all;
+  const last = (l: Part[]) => l.flatMap(p => p.months).sort().at(-1) ?? '', lines = (l: Part[]) => l.reduce((t, p) => t + p.lines, 0);
+  known.sort((a, b) => last(b).localeCompare(last(a)) || lines(b) - lines(a));
+  // both numbers are in your setup, and no month is on both: an old and a new number of the same card
+  const oneCard = mine?.length && what !== 'account' && known.length > 1 && known.every((a, i) => known.slice(i + 1).every(b => !shareMonth(a, b)));
+  const keep = oneCard ? known.flat() : known[0] ?? [];
+  const names = (ls: Part[][]) => uniq(ls.flat().map(p => p.digits[0] ?? '?')).map(d => `••${d}`);
+  const strangers = names(all.filter(l => !known.includes(l))), others = oneCard ? [] : names(known.slice(1));
+  if (strangers.length) notes.push(`The statements for ${listOf(strangers)} are left out: that ${what} isn't in your setup. If it's yours, add its last 4 digits in Settings, under ${what === 'account' ? 'Current account' : 'Credit card'}.`);
+  if (others.length) notes.push(`One ${what} is followed for now, so the statements for ${listOf(others)} are left out.${what === 'account' ? '' : ' If that\'s an old number of the same card, add it in Settings, under Credit card, then add these statements again.'}`);
   return keep;
 }
-const follows = (a: CreditStatement[], b: CreditStatement[]) => { const x = a.at(-1)!, y = b[0]; return a.at(-1)!.card !== y.card && nextMonth(x.month) === y.month && x.closing > 0 && Math.abs(x.closing - y.opening) < 0.005; };
+const shareMonth = (a: Part[], b: Part[]) => a.some(x => x.months.some(m => b.some(y => y.months.includes(m))));
+const carriesOn = (a: Part[], b: Part[]) => !shareMonth(a, b) && a.some(p => p.credit.some(x => x.closing && b.some(q => q.credit.some(y => nextMonth(x.month) === y.month && Math.abs(x.closing - y.opening) < 0.005))));
 
 function usualDay(dates: string[]): number | undefined {
   const n = new Map<number, number>();

@@ -56,7 +56,7 @@ try {
   const [a, b] = [await call('POST', `sms/${key}`, { text: tea }, ''), await call('POST', `sms/${key}`, { text: tea }, '')];
   ok('a message through the link is saved, with no token', /25.00/.test(a.j.title ?? ''), a.j); ok('...once, when both automations fire', b.j.duplicate === true && b.j.message === null, b.j);
   r = await call('GET', 'summary'); ok('...and counted once', r.j.spent === 125, r.j.spent);
-  for (const [m, p] of [['GET', `sms/${key}`], ['POST', `sms/${key}/x`], ['GET', `summary/${key}`], ['POST', 'sms/' + '0'.repeat(40)]]) { r = await call(m, p, m === 'POST' ? {} : undefined, ''); ok(`the link opens nothing else: ${m} ${p.replace(key, '<key>')}`, r.status === 401, r); }
+  for (const [m, p] of [['GET', `sms/${key}`], ['POST', `sms/${key}/x`], ['GET', `summary/${key}`], ['POST', 'sms/' + '0'.repeat(40)]]) { r = await call(m, p, m === 'POST' ? {} : undefined, ''); ok(`the link opens nothing else: ${m} ${p.replace(key, '<key>')}`, r.status === (p === `sms/${key}` ? 405 : 401), r); }
   r = await call('GET', 'summary', undefined, key); ok('the key is not a token', r.status === 401, r);
   const next = (await call('POST', 'phone', {})).j.link as string; r = await call('POST', `sms/${key}`, { text: tea }, ''); ok('a new link stops the old one, which says so', next !== link && r.status === 401 && /no longer works/.test(r.j.message), r.j);
   // the QR code: signs in one more device, once
@@ -71,11 +71,11 @@ try {
   r = await call('POST', 'settings', { salary: 10000 }); ok('salary saved', r.j.policy?.salary === 10000, r);
   r = await call('POST', 'review', { date: `${day}T08:30`, amount: 40, category: 'Food & Drinks' }); ok('a review choice saved', r.j.ok, r);
   // places: branch numbers are one place, several named at once, and one kept apart
-  for (const [i, at] of ['TEST COPY CANTEEN 9', 'TEST - COPY CANTEEN 2', 'TESTING BAKERY MAIN', 'TESTING BAKERY MA'].entries()) await call('POST', 'sms', { text: debitSms('10.00', '1111', at, day, `${865 - 10 * i}.00`), receivedAt: `${day}T1${i}:30:00` });
+  for (const [i, at] of ['TEST COPY CANTEEN 9', 'TEST - COPY CANTEEN 2', 'TESTING BAKERY WINDMILL', 'TESTING BAKERY WINDM' /* cut where the bank cuts */].entries()) await call('POST', 'sms', { text: debitSms('10.00', '1111', at, day, `${865 - 10 * i}.00`), receivedAt: `${day}T1${i}:30:00` });
   const at = async (name: string) => (await call('GET', 'places')).j.places.find((p: any) => p.name === name);
   ok('numbered names are one place', (await at('Test Copy Canteen'))?.count === 2, (await call('GET', 'places')).j.places); r = await call('GET', 'places'); ok('...and cut names are asked about', r.j.same?.length === 1, r.j.same);
   await call('POST', 'places/apart', { key: r.j.same[0].key }); ok('...once', (await call('GET', 'places')).j.same.length === 0);
-  r = await call('POST', 'places', { places: [{ label: 'The canteen', names: ['Test Copy Canteen 9'], category: 'Food & Drinks' }, { label: 'Bakery', names: ['Testing Bakery Main'], patterns: ['TESTINGBAKERY*'], category: 'Groceries' }] });
+  r = await call('POST', 'places', { places: [{ label: 'The canteen', names: ['Test Copy Canteen 9'], category: 'Food & Drinks' }, { label: 'Bakery', names: ['Testing Bakery Windmill'], patterns: ['TESTINGBAKERY*'], category: 'Groceries' }] });
   ok('several places named at once', r.j.places === 2 && (await at('The canteen'))?.count === 2 && (await at('Bakery'))?.count === 2, r);
   await call('POST', 'places', { label: 'Test Copy Canteen 2', names: ['Test Copy Canteen 2'], exact: true }); ok('one number kept apart', (await at('The canteen'))?.count === 1 && !!(await at('Test Copy Canteen 2')));
   r = await call('POST', 'places', { places: [{ label: 'X', names: ['X'], category: 'Nonsense' }] }); ok('a wrong category is refused', r.status === 400, r);

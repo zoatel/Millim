@@ -1,19 +1,16 @@
 // Activity — "Where did this month's money go?" Every entry, grouped by day, editable.
-import { cur } from '../format.ts';
 import { useMemo, useState } from 'preact/hooks';
-import { go, useKept } from '../nav.ts';
-import { idOf } from '../../../src/config.ts';
+import { useKept } from '../nav.ts';
 import { Check, ChevronLeft, ChevronRight, List, ListFilter, Search, X } from 'lucide-preact';
-import { api, type Entry, type EntryGroup, type History } from '../api.ts';
-import { readable, accountLabel, cairoToday, dayLabel, money, monthName, SHORT, time, whole, MINUS } from '../format.ts';
-import { Amount, CatField, Empty, EmptyLine, ErrorLine, Fold, Sheet, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
-import { CATEGORY_CHOICES, INCOME_CHOICES, isPlace } from '../categories.ts';
-import { categorize } from '../../../src/categorize/merchants.ts';
-import { EditSub } from './Subscriptions.tsx';
-import { GroupSheet } from './Groups.tsx';
+import type { Entry, EntryGroup, History } from '../api.ts';
+import { clock, isAsked, isForeign } from '../change.ts';
+import { cairoToday, cur, dayLabel, money, monthName, SHORT, whole, MINUS } from '../format.ts';
+import { Amount, Empty, EmptyLine, ErrorLine, Sheet, SkeletonRows, Tile, useApi } from '../ui.tsx';
+import { EditEntry } from '../payment.tsx';
+import { adds as addsTo, GroupSheet } from './Groups.tsx';
 
-// what counts as this month's spending: not household, and not anything grouped and kept out
-const counts = (e: Entry) => e.type === 'expense' && e.category !== 'Household' && !e.group;
+// what counts as this month's spending: not household, not anything grouped and kept out, and not in another currency yet
+const counts = (e: Entry) => e.type === 'expense' && e.category !== 'Household' && !e.group && !isForeign(e);
 
 const DAYS = 7;
 
@@ -36,13 +33,13 @@ export function Activity({ month: initial, only }: { month?: string; only?: stri
   const [more, setMore] = useKept('more', false);          // the whole month, not only the last days
   const [interest, setInterest] = useState(false);  // the bank's small interest credits, folded into one line
   const [editing, setEditing] = useState<Entry | null>(null);
-  const [tracking, setTracking] = useState<Entry | null>(null);
   // select several entries to group them (e.g. withdrawals for one thing)
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<Entry[]>([]);
-  const [grouping, setGrouping] = useState<{ group?: EntryGroup } | null>(null);
+  const [grouping, setGrouping] = useState(false);
   const groups = useApi<{ groups: EntryGroup[] }>('groups');
   const toggle = (e: Entry) => setPicked(picked.some(x => x.id === e.id) ? picked.filter(x => x.id !== e.id) : [...picked, e]);
+  const total = picked.reduce((t, e) => t + addsTo(e), 0);
   const stopSelecting = () => { setSelecting(false); setPicked([]); };
   const hist = useApi<History>('history');
   const { data, error, reload } = useApi<{ entries: Entry[] }>(`entries?month=${month}`);
@@ -69,7 +66,8 @@ export function Activity({ month: initial, only }: { month?: string; only?: stri
   // this month counts too, even while nothing has happened in it yet
   const months = [...new Set([...(hist.data?.months ?? []).map(m => m.month), cairoToday().slice(0, 7)])].sort();
   const older = months.filter(m => m < month).at(-1), newer = months.find(m => m > month);
-  const pickMonth = (m: string) => { setMonth(m); setCat(null); setMore(false); setInterest(false); stopSelecting(); };
+  // the filter, the search and what you've selected stay: the same question about another month
+  const pickMonth = (m: string) => { setMonth(m); setMore(false); setInterest(false); };
   const whole_ = more || selecting || !!q || !!cat, some = !whole_ && days.length > DAYS + 2 ? days.slice(0, DAYS) : days;
 
   return (
@@ -77,7 +75,7 @@ export function Activity({ month: initial, only }: { month?: string; only?: stri
       <header class="title-row">
         <div>
           <h1>Activity</h1>
-          <p class="subline">{!data ? <>&nbsp;</> : <>Spent <span class="num">{whole(spent)}</span> {cur()}{cat ? ` on ${SHORT[cat] ?? cat}` : ''}</>}</p>
+          <p class="subline" aria-live="polite">{!data ? <>&nbsp;</> : <>{q && `${shown.length} found${spent ? ', ' : ''}`}{(spent !== 0 || !q) && <>{spent < 0 ? (q ? 'got back' : 'Got back') : q ? 'spent' : 'Spent'} <span class="num">{whole(spent)}</span> {cur()}{cat && spent >= 0 ? ` on ${SHORT[cat] ?? cat}` : ''}</>}</>}</p>
         </div>
         <button class="btn" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? 'Done' : 'Select'}</button>
       </header>
@@ -113,8 +111,8 @@ export function Activity({ month: initial, only }: { month?: string; only?: stri
                     <button class={`tx${picked.some(x => x.id === e.id) ? ' picked' : ''}`} aria-pressed={selecting ? picked.some(x => x.id === e.id) : undefined} onClick={() => (selecting ? toggle(e) : setEditing(e))}>
                       <Tile category={e.category}>{selecting && picked.some(x => x.id === e.id) ? <Check size={18} strokeWidth={2.4} /> : undefined}</Tile>
                       <span class="tx-main">
-                        <span class="name"><span class="t">{e.merchant}</span>{e.needsReview && <span class="dot warn" title="Needs review" />}{e.group ? <span class="tag">{e.groupName}</span> : e.oneOff && <span class="pill">One-off</span>}</span>
-                        <span class="sub">{e.category === e.merchant ? time(e.date) || 'Income' : SHORT[e.category] ?? e.category}{feeFor(e) ? ` · ${money(feeFor(e))} fee` : ''}</span>
+                        <span class="name"><bdi class="t">{e.merchant}</bdi>{isAsked(e) && <span class="dot warn" title="Needs review" role="img" aria-label="Needs review" />}{e.group && <span class="tag">{e.groupName}</span>}</span>
+                        <span class="sub">{e.oneOff && !e.group && 'One-off · '}{e.category === e.merchant ? clock(e) || 'Income' : SHORT[e.category] ?? e.category}{feeFor(e) ? <> · <span class="num">{money(feeFor(e))}</span> fee</> : ''}{isForeign(e) && `, in ${e.currency}`}</span>
                       </span>
                       <Amount value={e.amount} type={e.type} />
                     </button>
@@ -136,115 +134,12 @@ export function Activity({ month: initial, only }: { month?: string; only?: stri
       </Sheet>}
       {selecting && (
         <div class="select-bar" role="region" aria-label="Selected">
-          <span>{picked.length ? <><b>{picked.length}</b> selected · <span class="num">{money(picked.reduce((t, e) => t + Math.abs(e.amount), 0))}</span></> : 'Tap the transactions that belong together'}</span>
-          <button class="btn primary" disabled={!picked.length} onClick={() => setGrouping({})}>Group</button>
+          <span>{picked.length ? <><b>{picked.length}</b> selected · <span class="num">{total < 0 ? '+' : ''}{money(total)}</span></> : 'Tap the transactions that belong together'}</span>
+          <button class="btn primary" disabled={!picked.length} onClick={() => setGrouping(true)}>Group</button>
         </div>
       )}
-      {grouping && <GroupSheet selected={grouping.group ? [] : picked} group={grouping.group} groups={groups.data?.groups ?? []} onClose={() => setGrouping(null)}
-        onSaved={() => { setGrouping(null); stopSelecting(); toast('Saved'); reload(); hist.reload(); groups.reload(); dispatchEvent(new Event('millim:refresh')); }} />}
-      {editing && <EditEntry entry={editing} fee={feeFor(editing)} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); hist.reload(); }}
-        onTrack={() => { setTracking(editing); setEditing(null); }}
-        onGroup={editing.group ? () => { const g = groups.data?.groups.find(x => x.id === editing.group); setEditing(null); if (g) setGrouping({ group: g }); } : undefined} />}
-      {tracking && <EditSub sub={null} from={tracking} onClose={() => setTracking(null)} onSaved={() => { setTracking(null); location.hash = '/subscriptions'; }} />}
+      {grouping && <GroupSheet selected={picked} groups={groups.data?.groups ?? []} onClose={() => setGrouping(false)} onSaved={() => { setGrouping(false); stopSelecting(); }} />}
+      {editing && <EditEntry entry={editing} fee={feeFor(editing)} onClose={() => setEditing(null)} />}
     </div>
-  );
-}
-
-/** The names a place rule should cover for this entry: its built-in name, and the one the bank text gives today. */
-export function placeNames(e: Entry): string[] {
-  const names = [e.baseName ?? e.merchant];
-  if (e.raw) { const n = categorize(e.raw, e.amount).name; if (!names.includes(n)) names.push(n); }
-  return names;
-}
-
-/**
- * Change an entry: its category, its name, or whether it's a one-off. For a place, name and category apply to every
- * transaction from it (a place rule); otherwise to this entry only (an edit the server applies on every read).
- */
-export function EditEntry({ entry: e, fee = 0, onClose, onSaved, onTrack, onGroup }: { entry: Entry; fee?: number; onClose: () => void; onSaved: () => void; onTrack?: () => void; onGroup?: () => void }) {
-  if (e.id?.startsWith('inst-')) return <InstallmentEntry entry={e} onClose={onClose} />;
-  return <EditPayment entry={e} fee={fee} onClose={onClose} onSaved={onSaved} onTrack={onTrack} onGroup={onGroup} />;
-}
-
-/** One installment of a purchase that's counted month by month: it's changed where the installments are. */
-function InstallmentEntry({ entry: e, onClose }: { entry: Entry; onClose: () => void }) {
-  return (
-    <Sheet title="Installment" onClose={onClose}>
-      <div class="entry-top">
-        <Tile category={e.category} lg />
-        <Amount value={e.amount} type={e.type} big />
-        <p class="name">{e.merchant}</p>
-        <p class="sub">{e.note} · {dayLabel(e.date.slice(0, 10), cairoToday())}</p>
-      </div>
-      <button class="btn full" onClick={() => { onClose(); go('/card'); }}>See your installments</button>
-    </Sheet>
-  );
-}
-
-function EditPayment({ entry: e, fee = 0, onClose, onSaved, onTrack, onGroup }: { entry: Entry; fee?: number; onClose: () => void; onSaved: () => void; onTrack?: () => void; onGroup?: () => void }) {
-  const place = isPlace(e);
-  const [everywhere, setEverywhere] = useState(place);
-  const choices = e.type === 'income' ? INCOME_CHOICES : CATEGORY_CHOICES;
-  const [category, setCategory] = useState(e.category);
-  const [label, setLabel] = useState(e.merchant);
-  const [oneOff, setOneOff] = useState(!!e.oneOff);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const changed = category !== e.category || label.trim() !== e.merchant || oneOff !== !!e.oneOff;
-
-  const nameOrCategory = category !== e.category || label.trim() !== e.merchant;
-  const save = async (remove = false) => {
-    setBusy(true); setErr(null);
-    try {
-      if (!remove && everywhere && place) {
-        if (nameOrCategory) await api('places', { body: { previousLabel: e.merchant, add: placeNames(e), label: label.trim(), ...(category !== e.category ? { category } : {}) } });
-        if (oneOff !== !!e.oneOff) await api('review', { body: { date: e.date, amount: Math.abs(e.amount), oneOff } });
-      } else {
-        await api('review', { body: remove ? { date: e.date, amount: Math.abs(e.amount), remove: true }
-          : { date: e.date, amount: Math.abs(e.amount), category, ...(label.trim() !== e.merchant ? { label: label.trim() } : {}), oneOff } });
-      }
-      onSaved(); toast(remove ? 'Your changes are undone' : 'Saved');
-    } catch (x) { setErr(String((x as Error).message)); setBusy(false); }
-  };
-
-  return (
-    <Sheet title="Transaction" onClose={onClose} footer={changed ? <>
-      <span class="grow" />
-      <button class="btn" onClick={onClose}>Cancel</button>
-      <button class="btn primary" onClick={() => save()} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-    </> : undefined}>
-      <div class="entry-top">
-        <Tile category={category} lg />
-        <Amount value={e.amount} type={e.type} big />
-        <p class="name">{e.merchant}</p>
-        <p class="sub">{dayLabel(e.date.slice(0, 10), cairoToday())}{time(e.date) && `, ${time(e.date)}`} · {accountLabel(e.account)}</p>
-        {fee !== 0 && <p class="sub">Plus a {money(fee)} bank fee</p>}
-      </div>
-      <CatField label="Category" value={category} options={choices} onChange={setCategory} />
-      <label class="field"><span>Name</span><input class="control" value={label} onInput={x => setLabel((x.target as HTMLInputElement).value)} /></label>
-      {place && nameOrCategory && (
-        <label class="switch-row"><span><b>Every transaction from {e.merchant}</b><span class="sub">{everywhere ? 'Past and future ones change too.' : 'Only this one changes.'}</span></span>
-          <input type="checkbox" role="switch" checked={everywhere} onChange={x => setEverywhere((x.target as HTMLInputElement).checked)} /></label>
-      )}
-      {e.type === 'expense' && (
-        <label class="switch-row"><span><b>One-off</b><span class="sub">Leave it out of your usual month</span></span>
-          <input type="checkbox" role="switch" checked={oneOff} onChange={x => setOneOff((x.target as HTMLInputElement).checked)} /></label>
-      )}
-      {e.group && (
-        <div class="tied">
-          <span class="tx-main"><span class="name">Part of "{e.groupName}"</span><span class="sub">{e.type === 'transfer' ? 'Not spent' : 'A one-off'}: kept out of the month's spending</span></span>
-          {onGroup && <button class="btn sm" onClick={onGroup}>Edit group</button>}
-        </div>
-      )}
-      <Fold title="More">
-        {e.counterparty && <p class="sub wrap">Bank name: {e.counterparty}</p>}
-        {e.note && <p class="sub wrap">{readable(e.note)}</p>}
-        {e.source === 'inferred' && <p class="sub wrap">The bank sent no message for this. It comes from the change in your balance.</p>}
-        {onTrack && !e.group && e.type === 'expense' && e.amount > 0 && <button class="btn full" onClick={onTrack}>Track it as a subscription</button>}
-        {e.account === idOf('credit') && e.type === 'expense' && e.amount >= 300 && e.source !== 'fee' && <button class="btn full" onClick={() => { onClose(); go(`/card/${encodeURIComponent(`${e.date}|${e.amount}`)}`); }}>Paid in installments</button>}
-        <button class="btn full" onClick={() => save(true)} disabled={busy}>Undo my changes to it</button>
-      </Fold>
-      {err && <p class="error-line">{err}</p>}
-    </Sheet>
   );
 }

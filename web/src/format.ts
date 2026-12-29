@@ -6,7 +6,8 @@ export const MINUS = '−';
 export const money = (n: number) => F2.format(Math.abs(n));          // 1,234.50 (no sign)
 export const whole = (n: number) => F0.format(Math.round(Math.abs(n))); // 1,235 (no sign)
 export const signed = (n: number, f = money) => (n > 0 ? '+' : n < 0 ? MINUS : '') + f(n);
-export const compact = (n: number) => (Math.abs(n) >= 10000 ? `${(Math.abs(n) / 1000).toFixed(1)}k` : whole(n));
+/** `whole`, with its minus when it's below zero, and with the piastres when there's nothing else. */
+export const wholeSigned = (n: number) => (Math.abs(n) < 1 && money(n) !== '0.00' ? (n < 0 ? MINUS : '') + money(n) : (Math.round(n) < 0 ? MINUS : '') + whole(n));
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const MON = MONTHS.map(m => m.slice(0, 3));
@@ -37,6 +38,8 @@ export function dayShort(day: string, today: string) {
   if (diff > 1 && diff < 7) return WEEKDAYS[new Date(day + 'T12:00:00Z').getUTCDay()].slice(0, 3);
   return day.slice(0, 4) === today.slice(0, 4) ? shortDate(day) : `${shortDate(day)}, ${day.slice(0, 4)}`;
 }
+/** The same inside a sentence: today, yesterday, on Wed, on Nov 25. */
+export const onDay = (day: string, today: string) => { const d = dayShort(day, today); return d.endsWith('day') ? d.toLowerCase() : `on ${d}`; };
 /** True on a phone-sized screen. */
 export const isPhone = () => matchMedia('(max-width: 760px)').matches;
 /** Notes from the server carry machine dates ("2026-11-25 08:07"): show them the way the rest of the app does. */

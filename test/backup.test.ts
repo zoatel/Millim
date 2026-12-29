@@ -6,7 +6,7 @@ const made: Omit<Copy, 'app' | 'format'> = {
   made: '2026-05-20T10:00',
   sms: [['a', '2026-05-02T09:00:00', 'تم خصم "10" \\ EGP', '{"kind":"card_purchase"}', 1, '2026-05-02 07:00:00'], ['b', '2026-05-19T09:00:00', 'EGP 5', '{}', 0, '']],
   entries: [JSON.stringify({ id: 'f0', date: '2026-03-05', account: 'current', type: 'expense', amount: 10 }), JSON.stringify({ id: 'f1', date: '2026-04-05', account: 'current', type: 'expense', amount: 20 })],
-  kv: [['config', '{"bank":"CIB"}'], ['state', '{}'], ['auth', '{"tokens":["x"]}'], ['pair:abc', '1'], ['cache:summary', '{}']],
+  kv: [['config', '{"bank":"CIB"}'], ['state', '{"coverage":{},"anchors":[],"rules":{"people":[],"overrides":[]},"carry":{"open":[],"plans":[]},"creditPlans":[]}'], ['auth', '{"tokens":["x"]}'], ['pair:abc', '1'], ['cache:summary', '{}']],
 };
 
 test('a copy reads back the same, without anything that signs in', () => {

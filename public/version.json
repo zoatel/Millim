@@ -1,6 +1,17 @@
 {
   "changes": [
     {
+      "version": 2,
+      "date": "2026-12-29",
+      "what": [
+        "Bank messages and statements are read more carefully, and anything unsure is asked",
+        "You can undo a change to a payment",
+        "Two payments made at the same moment, or late messages, are never lost",
+        "Works on iPhones from before iOS 18.2, and understands Arabic digits",
+        "A better widget: to get it, copy its code again from Settings, iPhone shortcut"
+      ]
+    },
+    {
       "version": 1,
       "date": "2026-12-28",
       "what": [

@@ -10,7 +10,7 @@ export function Pace({ daily, days, month, target, name, onDay }: { daily: numbe
   const setAt = (d: number | null) => { if (d !== at) { set(d); onDay?.(d !== null && d < daily.length ? d : null); } };
   useEffect(() => {
     if (!ref.current) return;
-    const ro = new ResizeObserver(e => setW(Math.round(e[0].contentRect.width))); ro.observe(ref.current); return () => ro.disconnect();
+    const ro = new ResizeObserver(e => { const n = Math.round(e[0].contentRect.width); if (n) setW(n); }); ro.observe(ref.current); return () => ro.disconnect();
   }, []);
   const H = w > 520 ? 210 : 150, top = 22, base = H - 24, left = 5, right = w - 5;
   const hi = Math.max(target, ...daily, 1), lo = Math.min(0, ...daily);

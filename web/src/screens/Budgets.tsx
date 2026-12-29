@@ -2,8 +2,10 @@
 import { useState } from 'preact/hooks';
 import { Plus } from 'lucide-preact';
 import { api } from '../api.ts';
+import { refresh, sayWithUndo } from '../change.ts';
+import { amountIn } from '../amount.ts';
 import { cur, whole, SHORT } from '../format.ts';
-import { Blank, Figure, Sheet, Tile, toast, useApi } from '../ui.tsx';
+import { Blank, Figure, Sheet, Tile, useApi } from '../ui.tsx';
 import { CATEGORY_CHOICES } from '../categories.ts';
 
 interface BudgetData {
@@ -15,18 +17,23 @@ interface Row { name: string; usual: number; spent: number; budget: number | nul
 const BUDGETABLE = CATEGORY_CHOICES.filter(c => !['Household', 'Paid back by friends', 'Uncategorized', 'Investing', 'Wallet top-ups'].includes(c));
 const suggest = (usual: number) => Math.max(100, Math.round((usual * 0.9) / 50) * 50); // 10% under usual, to the nearest 50
 
-export function Budgets({ onChange }: { onChange: () => void }) {
+export function Budgets(_: { onChange: () => void }) {
   const { data: d, error, reload } = useApi<BudgetData>('budgets');
   const [editing, setEditing] = useState<Row | 'pick' | null>(null);
   if (!d) return <Blank title="Budgets" error={error} retry={reload} figure />;
 
-  const rows: Row[] = BUDGETABLE.map(c => ({ name: c, usual: d.usual[c] ?? 0, spent: d.spent[c] ?? 0, budget: d.categories[c] ?? null }))
+  // (a limit set for something else before is still a limit: it shows, so that it can be removed)
+  const rows: Row[] = [...new Set([...BUDGETABLE, ...Object.keys(d.categories)])].map(c => ({ name: c, usual: d.usual[c] ?? 0, spent: d.spent[c] ?? 0, budget: d.categories[c] ?? null }))
     .sort((a, b) => b.usual + b.spent - (a.usual + a.spent));
   const set = rows.filter(r => r.budget), free = rows.filter(r => !r.budget);
   const ideas = free.filter(r => r.usual >= 300 && r.name !== 'Sent via InstaPay').slice(0, 3);
   const total: Row = { name: 'total', usual: d.usualMonth, spent: Object.entries(d.spent).reduce((t, [, v]) => t + v, 0), budget: d.total ?? null };
   const now = d.day / d.daysInMonth;
-  const save = async (category: string, amount: number | null) => { await api('budgets', { body: { category, amount } }); setEditing(null); reload(); onChange(); toast(amount === null ? 'Limit removed' : 'Limit set'); };
+  const put = (category: string, amount: number | null) => api('budgets', { body: { category, amount } });
+  const save = async ({ name, budget: was }: Row, amount: number | null) => {
+    await put(name, amount); setEditing(null); refresh();
+    sayWithUndo(amount === null ? 'Limit removed' : was ? 'Limit changed' : 'Limit set', () => put(name, was), refresh);
+  };
 
   return (
     <div class="screen narrow">
@@ -58,8 +65,8 @@ export function Budgets({ onChange }: { onChange: () => void }) {
           {ideas.length > 0 && <p class="hint">A few to start with, a little under what you usually spend.</p>}
           <ul class="rows">
             {ideas.map(r => <li key={r.name} class="tx static"><Tile category={r.name} />
-              <span class="tx-main"><span class="name">{SHORT[r.name] ?? r.name}</span><span class="sub">Usually {whole(r.usual)}</span></span>
-              <button class="btn sm" onClick={() => setEditing(r)}><Plus size={15} aria-hidden="true" />{whole(suggest(r.usual))}</button></li>)}
+              <span class="tx-main"><span class="name">{SHORT[r.name] ?? r.name}</span><span class="sub">Usually <span class="num">{whole(r.usual)}</span></span></span>
+              <button class="btn sm" onClick={() => setEditing(r)}><Plus size={15} aria-hidden="true" /><span class="num">{whole(suggest(r.usual))}</span></button></li>)}
           </ul>
           <button class="more-btn" onClick={() => setEditing('pick')}>{ideas.length ? 'Another category' : 'Choose a category'}</button>
         </>}
@@ -68,7 +75,7 @@ export function Budgets({ onChange }: { onChange: () => void }) {
       {editing === 'pick' && <Sheet title="Which category?" onClose={() => setEditing(null)}>
         <ul class="rows">{free.map(r => <li key={r.name}><button class="tx" onClick={() => setEditing(r)}><Tile category={r.name} /><span class="tx-main"><span class="name">{SHORT[r.name] ?? r.name}</span></span>{r.usual > 0 && <span class="sub num">Usually {whole(r.usual)}</span>}</button></li>)}</ul>
       </Sheet>}
-      {editing && editing !== 'pick' && <LimitSheet key={editing.name} row={editing} onClose={() => setEditing(null)} onSave={v => save(editing.name, v)} />}
+      {editing && editing !== 'pick' && <LimitSheet key={editing.name} row={editing} onClose={() => setEditing(null)} onSave={v => save(editing, v)} />}
     </div>
   );
 }
@@ -83,12 +90,12 @@ function LimitSheet({ row: r, onClose, onSave }: { row: Row; onClose: () => void
   const [text, setText] = useState(r.budget ? whole(r.budget) : idea ? whole(idea) : '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const v = Number(text.replace(/[^\d.]/g, ''));
+  const v = amountIn(text);
   const put = async (x: number | null) => { setBusy(true); setErr(null); try { await onSave(x); } catch (e) { setErr(String((e as Error).message)); setBusy(false); } };
   return (
     <Sheet title={r.name === 'total' ? 'Monthly budget' : SHORT[r.name] ?? r.name} onClose={onClose} footer={<>
       {r.budget && <button class="btn ghost danger" disabled={busy} onClick={() => put(null)}>Remove limit</button>}<span class="grow" />
-      <button class="btn primary" disabled={busy || !(v > 0) || v === r.budget} onClick={() => put(v)}>{busy ? 'Saving…' : 'Set limit'}</button>
+      <button class="btn primary" disabled={busy || !(v >= 1) || v === r.budget} onClick={() => put(v)}>{busy ? 'Saving…' : 'Set limit'}</button>
     </>}>
       <label class="field big-field"><span class="sr-only">Limit</span>
         <span class="amount-input"><input class="control num" inputMode="decimal" value={text} placeholder="0" onInput={e => setText((e.target as HTMLInputElement).value)} /><span class="unit">{cur()} a month</span></span></label>
@@ -97,7 +104,7 @@ function LimitSheet({ row: r, onClose, onSave }: { row: Row; onClose: () => void
         {r.usual > 0 && <div><dt>Usually, in a month</dt><dd class="num">{whole(r.usual)}</dd></div>}
       </dl>
       {r.name === 'total' && <p class="hint">Your Overview and the widget will compare with this instead of your usual month.</p>}
-      {err && <p class="error-line">{err}</p>}
+      {err && <p class="error-line" role="alert">{err}</p>}
     </Sheet>
   );
 }

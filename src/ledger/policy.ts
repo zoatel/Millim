@@ -39,23 +39,25 @@ export function toLedger(p: ParsedSms, policy: Policy = POLICY): LedgerEntry {
   const amount = p.amount ?? 0;
   const currency = p.currency ?? cur();
   const foreign = currency !== cur();
-  const base = { amount, currency, needsReview: foreign };
+  const base = { amount, currency, needsReview: foreign || !!p.loose };   // read by its parts, not in words we know: worth a look
 
   switch (p.effect) {
     case 'spend':
     case 'refund': {
-      const { name, category } = categorize(p.merchant, amount);
+      const { name, category } = p.loose && p.merchant === 'Bank fee' ? { name: p.merchant, category: 'Bank Fees' as const } : categorize(p.merchant, amount);
       return { ...base, type: 'expense', amount: p.effect === 'spend' ? amount : -amount, merchant: name, category,
-        needsReview: foreign || category === 'Uncategorized' };
+        needsReview: base.needsReview || category === 'Uncategorized' };
     }
     case 'cash_withdrawal':
       return policy.atmCountsAsSpending
         ? { ...base, type: 'expense', merchant: 'ATM withdrawal', category: 'Cash' }
         : { ...base, type: 'transfer', merchant: 'ATM withdrawal', category: 'Transfer' };
-    case 'transfer_out':
+    case 'transfer_out': {
+      const merchant = p.kind === 'instapay_out' ? 'InstaPay transfer' : 'Bank transfer';
       return policy.instapayOutCountsAsSpending
-        ? { ...base, type: 'expense', merchant: 'InstaPay transfer', category: 'Sent via InstaPay', needsReview: true }
-        : { ...base, type: 'transfer', merchant: 'InstaPay transfer', category: 'Transfer', needsReview: true };
+        ? { ...base, type: 'expense', merchant, category: 'Sent via InstaPay', needsReview: true }
+        : { ...base, type: 'transfer', merchant, category: 'Transfer', needsReview: true };
+    }
     case 'transfer_in':
       return { ...base, type: 'income', merchant: p.counterparty ?? 'InstaPay', category: 'Received via InstaPay' };
     case 'income':

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { parseCib } from '../src/parser/cib.ts';
 const out = execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--remote', '--json', '--command', 'SELECT id, text, parsed FROM sms'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 const rows = JSON.parse(out)[0].results as { id: string; text: string; parsed: string }[];
-const keys = ['kind', 'effect', 'amount', 'currency', 'card', 'merchant', 'counterparty', 'balance', 'availableLimit', 'occurredAt'];
+const keys = ['kind', 'effect', 'amount', 'currency', 'card', 'merchant', 'counterparty', 'balance', 'availableLimit', 'occurredAt', 'reference', 'extra', 'applePay', 'accountCurrency', 'loose'];
 let same = 0; const diff: string[] = [], edited: string[] = [];
 for (const r of rows) {
   const a = JSON.parse(r.parsed), b = parseCib(r.text) as unknown as Record<string, unknown>;

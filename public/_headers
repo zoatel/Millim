@@ -1,0 +1,7 @@
+# Sent with every file of the app (Cloudflare reads this; test/server.ts does too). The answers of /api are the Worker's own.
+# Only the app's own scripts run, and it talks only to its own server, and to GitHub to see if there is a newer version.
+# The two sha256 are the short scripts in index.html: a test says what to write here when one of them changes.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-p8/WsHrFs3kh5jlzq5Ky3Mrn2G3H4F9PITtkIg/pavY=' 'sha256-0Spx9E0W+EBbH5sPB97VcT9mIm0WiYmyM6ba9CD1Akw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

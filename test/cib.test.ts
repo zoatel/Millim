@@ -2,7 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCib } from '../src/parser/cib.ts';
+import { accountOf } from '../src/ledger/accounts.ts';
 import { categorize } from '../src/categorize/merchants.ts';
+import { useConfig } from '../src/config.ts';
+import { TEST_CONFIG } from './setup.ts';
 
 const cases: [string, Record<string, unknown>][] = [
   ['Your credit card ending with#1111 was charged for EGP 310.00 at GEIDEA TEST SHOP on 12/06/26  at 17:20. Card available limit is EGP  41250.00. For more details, please visit https://cib.eg/mb',
@@ -59,12 +62,72 @@ const cases: [string, Record<string, unknown>][] = [
     { kind: 'unknown' }],
 ];
 
-for (const [sms, expected] of cases) {
-  test(`${expected.kind}: ${sms.slice(0, 50)}`, () => {
+// Wordings no real message was seen for. They're read by their parts (`loose`), or kept as "unknown": never dropped, never guessed
+const own = 'حسابك المنتهي بـ ********2222', left = 'الرصيد المتاح 900.00 جم';
+const others: typeof cases = [
+  // other customers' messages
+  ['Your EGP account No ********2222 was charged for EGP 1000.00 being check No 000000001 at TEST BRANCH on 01 OCT 2030',
+    { kind: 'account_debit', effect: 'spend', amount: 1000, merchant: 'Cheque', reference: '000000001', occurredAt: '2030-10-01T00:00' }],
+  ['Your account ending with ********2222 is debited with amount EGP 250.00DR On 02 AUG 2026 with fees. For more information, please contact 19666.',
+    { kind: 'account_debit', effect: 'spend', amount: 250, merchant: 'Bank fee', loose: true }],
+  [`عميلنا العزيز، تم خصم قسط القرض بمبلغ 1500.00 جم من ${own} بتاريخ 05-01-2026، ${left}`,
+    { kind: 'account_debit', effect: 'spend', amount: 1500, merchant: 'Loan installment', balance: 900, occurredAt: '2026-01-05T00:00' }],
+  [`تم سداد فاتورة الكهرباء بمبلغ 350.00 جم من ${own}. ${left}`, { kind: 'account_debit', effect: 'spend', amount: 350, merchant: 'Bill payment', balance: 900 }],
+  [`تم إضافة مبلغ 5000.00 جم إلى ${own}. ${left}`, { kind: 'account_credit', effect: 'income', amount: 5000, loose: true }],
+  [`تم تحويل مبلغ 750.00 جم من ${own} إلى حساب TEST PERSON. ${left}`, { effect: 'transfer_out', amount: 750, counterparty: 'TEST PERSON' }],
+  [`تم تحويل مبلغ 750.00 جم إلى ${own} من TEST PERSON. ${left}`, { effect: 'transfer_in', amount: 750, counterparty: 'TEST PERSON' }],
+  ['تم سحب مبلغ EGP 500.00 من بطاقتكم الائتمانية المنتهية بـ 3333 من TEST ATM في 10/01/26 09:00 ، الحد المتاح EGP 1000.00',
+    { kind: 'card_purchase', effect: 'cash_withdrawal', amount: 500, availableLimit: 1000 }],
+  ['CIB: EGP 75.00 was charged to your card ending with 3333 for annual fees on 05/07/26. Available limit EGP 40,000.00',
+    { kind: 'card_purchase', effect: 'spend', amount: 75, merchant: 'Bank fee', availableLimit: 40000 }],
+  ['Your debit card ending with#1111 was charged for EGP 20.00 at TEST SHOP on 12/06/26  at 17:20. Available balance is EGP 500.00. For more details',
+    { kind: 'card_purchase', effect: 'spend', card: '1111', amount: 20, merchant: 'TEST SHOP', balance: 500, loose: undefined }],
+  ['تم زيادة الحد الائتماني لبطاقتكم المنتهية بـ 3333 من 50,000 جم إلى 75,000 جم', { kind: 'limit_change', effect: 'info', amount: 75000 }],
+  ['تم خصم مبلغ USD 20.00 من بطاقة الخصم المباشر المنتهية بـ **4444 عند TEST SHOP في 30/01/26 08:30 ، الرصيد المتاح 480.00 USD',
+    { amount: 20, currency: 'USD', accountCurrency: 'USD', balance: undefined }],
+  // it didn't happen, or hasn't yet, or was undone, or it's about two accounts: kept, never booked
+  [`لم يتم خصم مبلغ EGP 425.00 من ${own} ، ${left}`, { kind: 'unknown', effect: 'ignore' }],
+  ['سيتم سداد مبلغ 5000.00 جم فى بطاقتكم الائتمانية المنتهية بـ 3333 بتاريخ 01-08-26', { kind: 'unknown', effect: 'ignore' }],
+  [`تم خصم مبلغ 500.00 جم من ${own} ولم يتم صرف النقدية. CIB`, { kind: 'unknown', effect: 'ignore' }],
+  ['Your account ending with ********2222 was debited EGP 250.00 and the amount was reversed. CIB', { kind: 'unknown', effect: 'ignore' }],
+  [`تم تحويل مبلغ 750.00 جم من ${own} إلى حسابك المنتهي بـ ********4444. CIB`, { kind: 'unknown', effect: 'ignore' }],
+  ['Dear customer, your HSBC account ****4444 was debited with EGP 500.00. Available balance is EGP 1,000.00', { kind: 'unknown', effect: 'ignore' }],
+  // the advice at the end of a message doesn't make it a code or an advert
+  ['تم خصم مبلغ 300.00 جم من حسابكم المنتهي بـ ********2222 لصالح TEST. لا تشارك الرقم السري OTP مع أحد. CIB', { effect: 'spend', amount: 300, merchant: 'TEST' }],
+  ['تم خصم مبلغ 300.00 جم من حسابكم المنتهي بـ ********2222 لصالح TEST. للمزيد https://cib.eg/mb', { effect: 'spend', amount: 300, merchant: 'TEST' }],
+  // what's left: cut off by the end of the text, below zero, a date that can't be, evening
+  ['تم سحب مبلغ EGP 500.00 من بطاقة الخصم المباشر المنتهية بـ **2222 من TEST ATM في 10/01/26 09:00 ، الرصيد المتاح EGP 213', { amount: 500, balance: undefined }],
+  ['تم سحب مبلغ EGP 500.00 من بطاقة الخصم المباشر المنتهية بـ **2222 من TEST ATM في 45/99/26 09:00 م ، الرصيد المتاح EGP -213.50', { amount: 500, balance: -213.5, occurredAt: undefined }],
+  ['تم سحب مبلغ EGP 500.00 من بطاقة الخصم المباشر المنتهية بـ **2222 من TEST ATM في 10/01/26 09:00 م ، الرصيد المتاح EGP 213.50', { occurredAt: '2026-01-10T21:00' }],
+  // chats, shops and strangers: the shortcut sends every message with "EGP" in it
+  ['EGP 500 debited from my account lol', { kind: 'info' }],
+  ['تم تحويل EGP 500 لحسابك يا باشا', { kind: 'info' }],
+  ['my card was declined for EGP 500', { kind: 'info' }],
+  ['Thank you for shopping at Test Mart. Total EGP 245.50. Visit again!', { kind: 'info' }],
+];
+
+for (const [sms, expected] of [...cases, ...others]) {
+  test(`${expected.kind ?? expected.effect ?? 'parts'}: ${sms.slice(0, 50)}`, () => {
     const got = parseCib(sms) as unknown as Record<string, unknown>;
     for (const [k, v] of Object.entries(expected)) assert.equal(got[k], v, `${k}`);
   });
 }
+
+test('which account a message is about', () => {
+  const at = (x: Partial<ReturnType<typeof parseCib>>) => accountOf({ kind: 'unknown', effect: 'ignore', ...x })?.id;
+  assert.equal(at({ card: '2222' }), 'current');
+  assert.equal(at({ card: '3333' }), 'credit');
+  assert.equal(at({}), undefined);                                                  // no digits
+  assert.equal(at({ card: '4444' }), undefined);                                    // a card that isn't set up
+  assert.equal(at({ card: '2222', accountCurrency: 'USD' }), undefined);            // a dollar account isn't the one that's kept
+  assert.equal(at({ kind: 'salary', effect: 'income' }), 'current');                // the salary's message names no account
+  assert.equal(at({ kind: 'salary', effect: 'income', card: '4444' }), undefined);
+  useConfig({ ...TEST_CONFIG, accounts: TEST_CONFIG.accounts.map(a => ({ ...a, numbers: ['3333'] })) });   // both cards end the same
+  assert.equal(at({ kind: 'card_purchase', effect: 'spend', card: '3333', availableLimit: 100 }), 'credit');
+  assert.equal(at({ kind: 'card_purchase', effect: 'spend', card: '3333', balance: 100 }), 'current');
+  assert.equal(at({ kind: 'card_payment', effect: 'internal', card: '3333' }), 'credit');
+  useConfig(TEST_CONFIG);
+});
 
 test('categorize strips gateways and groups variants', () => {
   assert.deepEqual(categorize('PAYMOB- Bosta'), { name: 'Bosta', category: 'Shipping' });

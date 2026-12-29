@@ -13,7 +13,7 @@ import type { Rules } from '../ledger/rules.ts';
 import type { HouseholdCarry, HouseholdResult } from '../ledger/household.ts';
 import { accountOfKind } from '../ledger/accounts.ts';
 import { inUse } from '../config.ts';
-import { cardPlans, firstOf, latestStatement, nextBill, type BankPlan, type CardPlans, type NextBill } from '../ledger/installments.ts';
+import { cardPlans, closesOn, firstOf, latestStatement, nextBill, type BankPlan, type CardPlans, type NextBill } from '../ledger/installments.ts';
 
 export const WINDOW_OVERLAP_DAYS = 14;
 
@@ -28,7 +28,9 @@ export interface LiveState {
   creditPlans: CreditPlan[];            // installment plans running on the credit card
   lastStatement?: LastStatement;        // latest credit card statement from the PDFs
   incomplete?: string[];                // closed months with a statement missing: shown, but not part of the usual month
-  closing?: Record<string, { value: number; at: string }>; // what each account's last statement ended on: shown until a message or you say more
+  // what each account's last statement ended on: shown until a message or you say more. start: what the messages say that evening
+  closing?: Record<string, { value: number; at: string; start?: number }>;
+  feesLater?: string[];                 // foreign charges on the last statement whose fee comes on the next one (their message ids)
   startedAt?: string;                   // when messages started, for an install whose history came from statements
   policy?: Partial<Pick<Policy, 'salary' | 'oneOffThreshold'>>; // your settings (Settings screen); defaults in policy.ts
 }
@@ -68,13 +70,17 @@ export function windowStart(coverage: Record<string, string>): string {
   return new Date(Date.parse(first) - WINDOW_OVERLAP_DAYS * 864e5).toISOString().slice(0, 10);
 }
 
+/** The end of the last covered day, as a balance the window starts from. */
+export const startOf = (account: string, c: { start: number; at: string }): Anchor => ({ account, at: `${c.at}T23:59:59`, value: c.start });
+
 export function computeLive(window: WindowSms[], state: LiveState, today = window.at(-1)?.receivedAt ?? new Date().toISOString()): LiveResult {
   const start = windowStart(state.coverage);
   const policy: Policy = { ...POLICY, ...state.policy };
-  const book = buildBook(window, state.anchors.filter(a => a.at >= start), policy);
+  const ends = Object.entries(state.closing ?? {}).flatMap(([id, c]) => (c.start !== undefined && c.at >= start ? [startOf(id, { start: c.start, at: c.at })] : []));
+  const book = buildBook(window, [...state.anchors.filter(a => a.at >= start), ...ends], policy);
   const consumed = new Set(window.filter(s => s.consumed).map(s => s.id));
   const covered = (e: Entry) => e.date.slice(0, 10) <= (state.coverage[e.account] ?? '');
-  const entries = book.entries.filter(e => (e.smsId ? !consumed.has(e.smsId) : !covered(e)));
+  const entries = book.entries.filter(e => (e.smsId ? !consumed.has(e.smsId) || (e.source === 'fee' && state.feesLater?.includes(e.smsId)) : !covered(e)));
 
   // credit card statements announced by SMS after the last PDF statement
   const credit = accountOfKind('credit')!;
@@ -89,26 +95,32 @@ export function computeLive(window: WindowSms[], state: LiveState, today = windo
     })
     .filter(s => !state.lastStatement || s.month > state.lastStatement.month);
 
-  const fin = finalize(entries, state.rules, policy, { carry: state.carry, billings: newStatements.map(s => s.at), cash: state.rules.householdCash ?? [] });
+  // installment plans the bank texted about: a shared purchase is owed one installment at a time
+  const messages = window.filter(s => s.parsed.kind === 'installment_plan').map(s => ({ merchant: s.parsed.merchant!, total: s.parsed.amount!, monthly: Number(s.parsed.extra!.monthly),
+    months: Number(s.parsed.extra!.months), first: firstOf(s.parsed.extra!.firstDue as string | undefined, s.receivedAt) }));
+  const plans = messages.map(m => ({ total: m.total, monthly: m.monthly, months: m.months, billedOn: newStatements.filter(s => s.month >= m.first).map(s => s.at).slice(0, m.months) }));
+  const fin = finalize(entries, state.rules, policy, { carry: state.carry, billings: newStatements.map(s => s.at), cash: state.rules.householdCash ?? [], plans });
 
   // credit card position
   const st = newStatements.at(-1) ?? state.lastStatement;
   const balances: LiveResult['balances'] = { ...book.balances };
   for (const [id, c] of Object.entries(state.closing ?? {})) balances[id] ??= { value: id === credit.id && st?.settled ? r2(c.value - st.amount) : c.value, at: c.at, fromStatement: true };
   const owed = balances[credit.id]?.value ?? 0;
-  const paidSince = st ? book.entries.filter(e => e.account === credit.id && e.type === 'transfer' && e.date.slice(0, 10) >= st.at).reduce((t, e) => t + e.amount, 0) : 0;
+  // paid towards it: from the day after it closed, which can be days before the message about it
+  const closed = st && closesOn(st.month), since = (day: string) => day >= st!.at || day > closed!;
+  const paidSince = st ? book.entries.filter(e => e.type === 'transfer' && e.account === credit.id && since(e.date.slice(0, 10))).reduce((t, e) => t + e.amount, 0) : 0;
   const paid = !!st && (!!st.settled || paidSince >= st.amount - 1);
   const statement = st && { ...st, paid, unpaid: paid ? 0 : r2(st.amount - paidSince) };
 
   // installments: the bank's, the ones it texted about since, and yours
   const last = state.lastStatement, closing = state.closing?.[credit.id]?.value;
   const latest = latestStatement(st?.month, today);
-  const { plans, check, installmentsLeft, monthlyAt } = cardPlans({
+  const { plans: onCard, check, installmentsLeft, monthlyAt } = cardPlans({
     bank: state.creditPlans, mine: state.rules.installments, latest,
-    messages: window.filter(s => s.parsed.kind === 'installment_plan').map(s => ({ merchant: s.parsed.merchant!, total: s.parsed.amount!, monthly: Number(s.parsed.extra!.monthly),
-      months: Number(s.parsed.extra!.months), first: firstOf(s.parsed.extra!.firstDue as string | undefined, s.receivedAt) })),
+    messages,
     base: last && { month: last.month, waiting: closing !== undefined ? Math.max(0, r2(closing - last.amount)) : r2(state.creditPlans.reduce((t, p) => t + p.remaining, 0)) },
   });
+  const yearly = credit.yearlyFee?.amount, feeCharged = !!yearly && book.entries.some(e => e.account === credit.id && e.type === 'expense' && (e.category === 'Bank Fees' || e.source === 'inferred') && Math.abs(e.amount - yearly) < 1 && e.date.slice(0, 10) > closesOn(latest));
   const currentCycle = Math.max(0, r2(owed - (statement?.unpaid ?? 0) - installmentsLeft));
 
   return {
@@ -116,6 +128,6 @@ export function computeLive(window: WindowSms[], state: LiveState, today = windo
     balances,
     household: fin.household,
     credit: { owed, available: r2((credit.creditLimit ?? 0) - owed), statement, installmentsLeft, currentCycle },
-    card: { plans, check, latest, next: nextBill(st?.month, today, currentCycle, monthlyAt) },
+    card: { plans: onCard, check, latest, next: nextBill(st?.month, today, currentCycle, monthlyAt, feeCharged) },
   };
 }

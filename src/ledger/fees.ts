@@ -5,8 +5,8 @@
 import { config } from '../config.ts';
 
 export const FEES = {
-  /** InstaPay transfer: a percentage of the amount, between a minimum and a maximum. */
-  instapay: (amount: number) => { const f = config().fees.instapay; return Math.min(f.max, Math.max(f.min, Math.round(amount * f.percent) / 100)); },
+  /** InstaPay transfer: a percentage of the amount, rounded up to the piastre, between a minimum and a maximum. */
+  instapay: (amount: number) => { const f = config().fees.instapay; return Math.min(f.max, Math.max(f.min, Math.ceil(amount * f.percent - 1e-6) / 100)); },
   /** Withdrawal from another bank's ATM. Your own bank's ATMs (their name starts with the bank's) are free. */
   atm: (atmName: string) => (ownAtm(atmName) ? 0 : config().fees.otherBankAtm),
   /** Credit card charge billed by a foreign company (even in your currency): a percentage, rounded down to the piastre. */

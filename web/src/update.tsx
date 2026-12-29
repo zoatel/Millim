@@ -75,9 +75,9 @@ export function UpdateSheet({ u, onClose, onDownload }: { u: Update; onClose: ()
           <li>Go to Settings, Builds, Deploy Hooks. Name it <b>Update</b>, choose the branch <b>main</b>, and create it.</li>
           <li>Copy its link and paste it here.
             <input class="control" type="password" autocomplete="off" aria-label="Deploy hook link" placeholder="https://api.cloudflare.com/…" value={hook} onInput={e => { setHook((e.target as HTMLInputElement).value); setErr(null); }} />
-            {hook.trim() && !good && <span class="error-line">This isn't a deploy hook link.</span>}</li>
+            {hook.trim() && !good && <span class="error-line" role="alert">This isn't a deploy hook link.</span>}</li>
         </ol></>}
-      {err && <p class="error-line">{err}</p>}
+      {err && <p class="error-line" role="alert">{err}</p>}
       <p class="hint">Your data stays as it is. To be safe, <button class="link sm" onClick={onDownload}>download a copy</button> first.</p>
     </Sheet>
   );

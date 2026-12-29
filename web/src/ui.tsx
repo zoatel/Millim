@@ -21,7 +21,7 @@ export function useApi<T>(path: string): Loaded<T> {
       .catch(e => {
         if (live.current !== path) return;
         const old = loaded<T>(path) ?? null;
-        if (old) toast("Couldn't refresh. These are the last numbers.");
+        if (old && !toastEl?.querySelector('button')) toast("Couldn't refresh. These are the last numbers."); // never in place of an Undo
         set({ path, data: old, error: old ? null : String(e?.message ?? e), loading: false });
       });
   }, [path]);
@@ -76,10 +76,13 @@ export function Fold({ title, children, open }: { title: string; children: Compo
 export function Rows<T>({ items, first, noun, children }: { items: T[]; first: number; noun: string; children: (x: T, i: number) => ComponentChildren }) {
   const [all, setAll] = useKept(`all ${noun}`, false);
   const cut = !all && items.length > first + 2; // never hide just one or two
+  const list = useRef<HTMLUListElement>(null);
+  // the button goes away: the keyboard carries on at the first row it brought
+  const show = () => { setAll(true); setTimeout(() => list.current?.children[first]?.querySelector<HTMLElement>('button, a')?.focus({ preventScroll: true })); };
   return (
     <>
-      <ul class="rows">{(cut ? items.slice(0, first) : items).map(children)}</ul>
-      {cut && <button class="more-btn" onClick={() => setAll(true)}>Show all {items.length} {noun}</button>}
+      <ul class="rows" ref={list}>{(cut ? items.slice(0, first) : items).map(children)}</ul>
+      {cut && <button class="more-btn" onClick={show}>Show all {items.length} {noun}</button>}
     </>
   );
 }
@@ -114,34 +117,63 @@ export function Blank({ title, error, retry, figure }: { title: string; error: s
 }
 
 // ---------- a word at the bottom of the screen: "Saved", or what went wrong ----------
-let toastEl: HTMLElement | null = null, toastTimer = 0;
+let toastEl: HTMLElement | null = null, toastTimer = 0, toastAt = 0;
+// a screen reader only says what changes in an element that was already there
+const spoken = Object.assign(document.createElement('div'), { className: 'sr-only spoken' }); spoken.setAttribute('role', 'status'); document.body.append(spoken);
 export function toast(words: string, action?: { name: string; run: () => void }) {
-  toastEl?.remove(); clearTimeout(toastTimer);
-  const el = toastEl = document.createElement('div');
-  el.className = 'toast'; el.setAttribute('role', 'status'); el.append(Object.assign(document.createElement('span'), { textContent: words }));
-  const end = () => { el.classList.add('leaving'); setTimeout(() => el.remove(), 200); if (toastEl === el) toastEl = null; };
-  if (action) { const b = Object.assign(document.createElement('button'), { textContent: action.name, onclick: () => { end(); action.run(); } }); el.append(b); }
-  document.body.append(el);
-  toastTimer = window.setTimeout(end, action ? 5000 : 2400);
+  const again = toastEl?.textContent === words && performance.now() - toastAt < 1000; // several requests failed at once: said once
+  clearTimeout(toastTimer);
+  if (!again) {
+    toastEl?.remove(); spoken.textContent = '';
+    const el = toastEl = document.createElement('div');
+    el.className = 'toast'; el.append(Object.assign(document.createElement('span'), { textContent: words }));
+    if (action) el.append(Object.assign(document.createElement('button'), { textContent: action.name, onclick: () => { end(); action.run(); } }));
+    // it waits while you're on it
+    for (const t of ['pointerenter', 'focusin']) el.addEventListener(t, () => clearTimeout(toastTimer));
+    for (const t of ['pointerleave', 'focusout']) el.addEventListener(t, () => { if (toastEl === el) { clearTimeout(toastTimer); toastTimer = window.setTimeout(end, 2400); } });
+    document.body.append(el); toastAt = performance.now();
+    setTimeout(() => { spoken.textContent = action ? `${words.replace(/\.$/, '')}. ${action.name} is available.` : words; }, 100);
+  }
+  const mine = toastEl!;
+  function end() { mine.classList.add('leaving'); setTimeout(() => mine.remove(), 200); if (toastEl === mine) toastEl = null; }
+  toastTimer = window.setTimeout(end, action ? 6000 : words.length > 40 ? 3600 : 2400);
 }
 
 // ---------- "are you sure?", in the app's own words ----------
 export function ask(q: { title: string; text?: string; yes: string; danger?: boolean }): Promise<boolean> {
   return new Promise(done => {
     const root = document.createElement('div'); document.body.append(root);
-    const end = (yes: boolean) => { render(null, root); root.remove(); done(yes); };
+    const end = (yes: boolean) => { removeEventListener('hashchange', left); render(null, root); root.remove(); done(yes); };
+    const left = () => end(false); addEventListener('hashchange', left); // gone back to another screen: the question goes too
     render(<Sheet title={q.title} plain onClose={() => end(false)}>
-      {q.text && <p class="ask-text">{q.text}</p>}
+      {q.text && <p class="ask-text" id="ask-text">{q.text}</p>}
       <div class="ask-actions"><button class={`btn full ${q.danger ? 'primary red' : 'primary'}`} onClick={() => end(true)}>{q.yes}</button><button class="btn full ghost" onClick={() => end(false)}>Cancel</button></div>
     </Sheet>, root);
   });
 }
 
 // ---------- the edit sheet (bottom sheet on a phone, dialog on a computer) ----------
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const phone = () => matchMedia('(max-width: 760px)').matches;
 const stack: symbol[] = [];                                  // open sheets, the top one last
 let leaving: { at: number; el: HTMLElement } | null = null;  // the one that has just closed
+
+// what was pressed last: an iPhone doesn't put the focus on a button you tap, and a closing sheet gives it back there.
+// The ring around it is for the keyboard, so not after a tap or a click.
+let pressed: HTMLElement | null = null;
+addEventListener('click', e => { pressed = (e.target as Element).closest<HTMLElement>('button, a, summary'); }, true);
+addEventListener('pointerdown', () => { document.documentElement.dataset.touch = ''; }, true);
+addEventListener('keydown', e => { if (e.key === 'Tab' || e.key.startsWith('Arrow')) delete document.documentElement.dataset.touch; }, true);
+
+/** Everything but this sheet can't be reached, by the keyboard or a screen reader, until it closes. */
+const covered = new Map<Element, number>();                  // under how many sheets
+function cover(sheet: HTMLElement) {
+  const mine: Element[] = [];
+  for (let el: Element = sheet; el !== document.body && el.parentElement; el = el.parentElement)
+    for (const x of el.parentElement.children) if (x !== el && !x.matches('.toast, .spoken, script')) mine.push(x);
+  for (const x of mine) { covered.set(x, (covered.get(x) ?? 0) + 1); x.setAttribute('inert', ''); }
+  return () => { for (const x of mine) { const n = covered.get(x)! - 1; if (n) covered.set(x, n); else { covered.delete(x); x.removeAttribute('inert'); } } };
+}
 
 /** A closing sheet is gone from the app at once; a copy of it slides away, so every way of closing looks the same. */
 function slideAway(scrim: HTMLElement, sheet: HTMLElement) {
@@ -149,7 +181,7 @@ function slideAway(scrim: HTMLElement, sheet: HTMLElement) {
   const el = scrim.cloneNode(true) as HTMLElement, copy = el.querySelector<HTMLElement>('.sheet')!;
   const was = scrim.querySelectorAll<HTMLInputElement>('input, select');
   el.querySelectorAll<HTMLInputElement>('input, select').forEach((x, i) => { x.removeAttribute('name'); if (x.type !== 'file') { x.value = was[i].value; x.checked = was[i].checked; } });
-  el.className = 'scrim leaving'; el.setAttribute('aria-hidden', 'true'); copy.removeAttribute('role'); copy.style.transform = '';
+  el.className = 'scrim leaving'; el.setAttribute('inert', ''); copy.removeAttribute('role'); copy.style.transform = '';
   document.body.append(el);
   copy.querySelector('.sheet-body')!.scrollTop = sheet.querySelector('.sheet-body')!.scrollTop;
   const from = sheet.style.transform || 'none', t = { duration: phone() ? 240 : 140, easing: 'cubic-bezier(.4, 0, .9, .6)', fill: 'forwards' as const };
@@ -163,12 +195,13 @@ export function Sheet({ title, onClose, children, footer, plain }: { title: stri
   const ref = useRef<HTMLDivElement>(null), scrim = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
   useLayoutEffect(() => {
-    const me = Symbol(), el = ref.current!, back = scrim.current!, opener = document.activeElement as HTMLElement | null;
+    const me = Symbol(), el = ref.current!, back = scrim.current!, active = document.activeElement as HTMLElement | null, opener = active && active !== document.body ? active : pressed;
+    const uncover = cover(back);
     stack.push(me);
     // one sheet taking the place of another: only the content changes
     if (leaving && performance.now() - leaving.at < 80) { leaving.el.remove(); back.classList.add('swap'); }
     leaving = null;
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && stack.at(-1) === me) close.current(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing && stack.at(-1) === me) close.current(); };
     document.addEventListener('keydown', key);
     document.body.classList.add('sheet-open');
     el.focus({ preventScroll: true });
@@ -213,7 +246,10 @@ export function Sheet({ title, onClose, children, footer, plain }: { title: stri
       document.removeEventListener('keydown', key); vv?.removeEventListener('resize', fit); vv?.removeEventListener('scroll', fit);
       if (!stack.length) document.body.classList.remove('sheet-open');
       slideAway(back, el);
-      if (opener?.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
+      uncover();
+      // back to what opened it; if that's gone (a row that was removed), to the screen
+      const to = opener?.isConnected ? opener : document.querySelector<HTMLElement>(stack.length ? '.sheet' : '.canvas');
+      if (!to?.closest('[inert]')) to?.focus({ preventScroll: true });
     };
   }, []);
   // return on the keyboard saves, like tapping the button
@@ -225,7 +261,7 @@ export function Sheet({ title, onClose, children, footer, plain }: { title: stri
   };
   return (
     <div class="scrim" ref={scrim} onClick={e => e.target === e.currentTarget && onClose()}>
-      <div class={`sheet${plain ? ' plain' : ''}`} role={plain ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} tabIndex={-1} ref={ref} onKeyDown={enter}>
+      <div class={`sheet${plain ? ' plain' : ''}`} role={plain ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} aria-describedby={plain ? 'ask-text' : undefined} tabIndex={-1} ref={ref} onKeyDown={enter}>
         <header class="sheet-head"><span class="grabber" aria-hidden="true" /><h2>{title}</h2>{!plain && <button class="icon-btn close" onClick={onClose} aria-label="Close"><X size={18} /></button>}</header>
         <div class="sheet-body">{children}</div>
         {footer && <footer class="sheet-foot">{footer}</footer>}
@@ -247,14 +283,15 @@ export function Seg<T extends string>({ value, options, onChange, label, compact
 const TINY: Record<string, string> = { 'Wallet top-ups': 'Wallet', Uncategorized: 'None', 'Paid back by friends': 'Paid back', 'Received via InstaPay': 'InstaPay' };
 export function CatField({ label, value, options, auto, onChange }: { label: string; value: string; options: string[]; auto?: string; onChange: (c: string) => void }) {
   const [open, setOpen] = useState(!value && auto === undefined);
+  const button = useRef<HTMLButtonElement>(null);
   const all = [...(auto !== undefined ? [''] : []), ...(value && !options.includes(value) ? [value] : []), ...options];
   const name = (c: string) => (c ? SHORT[c] ?? c : auto !== undefined ? `Automatic${auto ? ` (${SHORT[auto] ?? auto})` : ''}` : 'Choose one');
   return (
     <div class="field"><span>{label}</span>
-      <button type="button" class="control cat-field" aria-expanded={open} aria-label={`${label}: ${name(value)}`} onClick={() => setOpen(!open)}>
+      <button type="button" class="control cat-field" ref={button} aria-expanded={open} aria-label={`${label}: ${name(value)}`} onClick={() => setOpen(!open)}>
         <Tile category={value || auto || AUTO} /><span class="t">{name(value)}</span><ChevronDown size={18} class={open ? 'up' : ''} aria-hidden="true" /></button>
-      {open && <div class="picks cats">{all.map(c => (
-        <button type="button" key={c} class={`pick${c === value ? ' on' : ''}`} aria-pressed={c === value} onClick={() => { onChange(c); setOpen(false); }}>
+      {open && <div class="picks cats" role="group" aria-label={label}>{all.map(c => (
+        <button type="button" key={c} class={`pick${c === value ? ' on' : ''}`} aria-pressed={c === value} onClick={() => { onChange(c); setOpen(false); button.current?.focus({ preventScroll: true }); }}>
           <Tile category={c || AUTO}>{c === value && c ? <Check size={18} strokeWidth={2.4} /> : undefined}</Tile><span>{c ? TINY[c] ?? SHORT[c] ?? c : 'Automatic'}</span></button>))}</div>}
     </div>
   );

@@ -1,9 +1,9 @@
-import './setup.ts';
+import { TEST_CONFIG } from './setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applySpread, cardPlans, closesOn, dueOn, firstOf, latestStatement, lengthThatFits, nextBill, statementOf, type BankPlan, type ManualPlan } from '../src/ledger/installments.ts';
 import { computeLive, type LiveState, type WindowSms } from '../src/live/compute.ts';
-import { accountOfKind } from '../src/config.ts';
+import { accountOfKind, useConfig } from '../src/config.ts';
 import type { Entry } from '../src/ledger/build.ts';
 
 // the made-up card: the cycle starts on the 11th, the statement is due on the 5th
@@ -166,4 +166,50 @@ test('the live card: part of a statement paid, and the installments of the next 
   const paid = computeLive([sms('2026-05-20T11:00:00', { kind: 'card_payment', effect: 'internal', amount: 2000, card: '3333' })],
     { ...state, anchors: [{ account: 'credit', value: 14000, at: '2026-05-20T10:00' }] }, '2026-05-21T10:00');
   assert.deepEqual([paid.credit.owed, paid.credit.statement?.paid, paid.credit.statement?.unpaid, paid.credit.currentCycle], [12000, false, 3000, 0]);
+});
+
+test('a yearly fee that is on the card already is not added again', () => {
+  useConfig({ ...TEST_CONFIG, accounts: TEST_CONFIG.accounts.map(a => (a.kind === 'credit' ? { ...a, yearlyFee: { amount: 400, month: 6 } } : a)) });
+  const bill = (charged?: boolean) => nextBill('2026-05', '2026-05-20', 900, () => 100, charged);
+  assert.deepEqual([bill().amount, bill(true).amount, bill(true).fee], [1400, 1000, 0]);
+  useConfig(TEST_CONFIG);
+});
+
+/** An independent bank, day by day: it bills purchases and installments on each closing day, and keeps what isn't billed. */
+test('against a made-up bank: what is billed, still to come, on the next statement, and counted month by month', () => {
+  let seed = 5; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >>> 8) / 0x7fffff, int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1)), pick = <T,>(l: T[]) => l[int(0, l.length - 1)], r2 = (x: number) => Math.round(x * 100) / 100;
+  const DAY = 864e5, iso = (t: number) => new Date(t).toISOString().slice(0, 10), T0 = Date.UTC(2025, 9, 1), next = (ym: string) => iso(Date.UTC(+ym.slice(0, 4), +ym.slice(5), 1)).slice(0, 7), near = (a: number, b: number, why: string) => assert.ok(Math.abs(a - b) < 0.03, `${why}: ${a}, the bank says ${b}`);
+  for (let i = 0; i < 300; i++) {
+    const start = pick([1, 5, 11, 16, 29, 31]);
+    useConfig({ ...TEST_CONFIG, accounts: TEST_CONFIG.accounts.map(a => (a.kind === 'credit' ? { ...a, cycleStartDay: start, dueDay: int(1, 28) } : a)) });
+    const plans = Array.from({ length: int(1, 3) }, (_, k) => {
+      const total = pick([1200, 999.99, int(300, 20000)]), months = pick([3, 6, 10, 12, 24, 60]), interest = pick([0, 0, 0.2]);
+      return { id: `p${k}`, merchant: `Shop ${k}`, total, months, interest, monthly: Math.floor((total * (1 + interest) / months) * 100) / 100, day: iso(T0 + int(0, 300) * DAY), first: '', billed: 0 };
+    }), part = (p: (typeof plans)[number], k: number) => (k === p.months && !p.interest ? r2(p.total - p.monthly * (p.months - 1)) : p.monthly);
+    const until = T0 + int(320, 440) * DAY, buys = Array.from({ length: 20 }, () => ({ day: iso(T0 + int(0, 420) * DAY), amount: int(10, 900) })), closings: string[] = [];
+    let cycle = 0, waiting = 0;
+    for (let d = T0; d <= until; d += DAY) {
+      const day = iso(d), end = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).getUTCDate();
+      for (const b of buys) if (b.day === day) cycle += b.amount;
+      if (+day.slice(8) !== (start === 1 ? end : Math.min(start - 1, end))) continue;
+      closings.push(day); cycle = 0;
+      for (const p of plans) if (p.day <= day && p.billed < p.months) { p.first ||= day.slice(0, 7); p.billed++; }
+      waiting = plans.filter(p => p.day <= day && p.billed < p.months).reduce((t, p) => t + (p.interest ? (p.total * (p.months - p.billed)) / p.months : p.total - p.monthly * p.billed), 0);
+    }
+    const month = closings.at(-1)!.slice(0, 7), today = iso(until), later = plans.filter(p => p.day > closings.at(-1)!).reduce((t, p) => t + p.total, 0), why = JSON.stringify({ i, start, today, plans });
+    const mine = plans.map(p => ({ id: p.id, merchant: p.merchant, total: p.total, months: p.months, monthly: p.monthly, first: p.first || next(month), purchase: { date: p.day, time: '10:00', amount: p.total } }));
+    assert.equal(latestStatement(month, today), month, why);
+    const c = cardPlans({ bank: [], mine, latest: month, base: { month, waiting: r2(waiting) } }), bill = nextBill(month, today, cycle, c.monthlyAt);
+    assert.equal(c.check, undefined, why);
+    near(c.installmentsLeft, waiting + later, `not billed yet ${why}`);
+    near(bill.amount, cycle + plans.reduce((t, p) => t + (p.billed < p.months ? part(p, p.billed + 1) : 0), 0), `the next bill ${why}`);
+    for (const [k, p] of plans.entries()) {
+      assert.equal(c.plans[k].billed, p.billed, why);
+      const e: Entry[] = [{ id: 'x', date: `${p.day}T10:00`, account: 'credit', type: 'expense', amount: p.total, currency: 'EGP', merchant: p.merchant, category: 'Shopping', source: 'sms', needsReview: false }];
+      applySpread(e, [{ ...mine[k], spread: true }], month, () => true);
+      near(e.filter(x => x.type === 'expense').reduce((t, x) => t + x.amount, 0), Array.from({ length: p.billed }, (_, j) => part(p, j + 1)).reduce((t, x) => t + x, 0), `month by month ${why}`);
+      assert.deepEqual(e.slice(1).map(x => x.date), closings.filter(d => d >= p.day).slice(0, p.months), why);
+    }
+  }
+  useConfig(TEST_CONFIG);
 });

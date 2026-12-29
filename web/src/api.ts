@@ -1,67 +1,90 @@
 // API client. The token is pasted once and kept in this browser only (localStorage).
 import type { NextBill, Plan } from '../../src/ledger/installments.ts';
+import { cairoToday } from './format.ts';
 const KEY = 'millim.token';
 export const getToken = () => localStorage.getItem(KEY);
 export const setToken = (t: string) => localStorage.setItem(KEY, t.replace(/^Bearer\s+/i, '').trim());
-export const clearToken = () => { localStorage.removeItem(KEY); localStorage.removeItem(LAST); };
+/** Signing out: nothing about your money stays on this device. */
+export const clearToken = () => { for (const k of [KEY, LAST, 'millim.config', 'millim.setup', 'millim.setup.files']) localStorage.removeItem(k); };
 
-export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
+/** The message is a sentence that can be shown as it is. `status`: 0 when no answer came. `late`: nobody knows whether it was saved. */
+export class ApiError extends Error {
+  status: number; late: boolean;
+  constructor(status: number, message: string, late = false) { super(message); this.status = status; this.late = late; }
+}
 
 // ---------- what was loaded before ----------
 // A screen shows what it had last time at once, and the fresh numbers replace it when they arrive.
 // The Overview is also kept on this device between launches (and removed when you sign out).
 const LAST = 'millim.last', SHAPE = 2; // raise SHAPE when Summary changes shape, so an old copy is never drawn by new code
-const seen = new Map<string, unknown>();
+const seen = new Map<string, { data: unknown; at?: number }>();   // at: after which change it was asked for
 const coming = new Map<string, Promise<unknown>>();
 const listeners = new Set<(path: string) => void>();
-let changes = 0; // an answer that was asked for before the latest change is old, and isn't kept
-try {
-  const l = JSON.parse(localStorage.getItem(LAST) ?? 'null');
-  if (l?.shape === SHAPE && l.month === new Date().toISOString().slice(0, 7)) seen.set('summary', l.data);
-} catch { /* nothing kept */ }
+let changes = 0; // an answer that was asked for before the latest change is old, and isn't used
+/** The last Overview, if it's still about this month (called once the setup, and with it the time zone, is known). */
+export function openLast() {
+  try {
+    const l = JSON.parse(localStorage.getItem(LAST) ?? 'null');
+    if (l?.shape === SHAPE && l.month === cairoToday().slice(0, 7)) seen.set('summary', { data: l.data });
+  } catch { /* nothing kept */ }
+}
+/** Forget what was loaded, in case it's what a screen can't draw. */
+export const forget = () => { seen.clear(); localStorage.removeItem(LAST); };
 
 // a refresh asks again, also when an earlier request is stuck (an iPhone waking the app up leaves some hanging)
-addEventListener('millim:refresh', () => { changes++; coming.clear(); });
+const outdated = () => { changes++; coming.clear(); };
+addEventListener('millim:refresh', outdated);
 
-export const loaded = <T>(path: string) => seen.get(path) as T | undefined;
+export const loaded = <T>(path: string) => seen.get(path)?.data as T | undefined;
 export const onLoaded = (f: (path: string) => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 /** Once everything being loaded now has arrived (or failed). */
 export const allLoaded = () => Promise.allSettled([...coming.values()]);
 
 export function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  if (init.body || (init.method && init.method !== 'GET')) return request<T>(path, init).then(d => { changes++; coming.clear(); return d; });
+  if (init.body || (init.method && init.method !== 'GET')) return request<T>(path, init).then(d => { outdated(); return d; }, e => {
+    // something else was saved first, or nobody knows whether this was: what's on the screen is old either way
+    if (e.status === 409 || e.late) dispatchEvent(new Event('millim:refresh'));
+    throw e;
+  });
   const same = coming.get(path);
   if (same) return same as Promise<T>;
   const asked = changes;
+  // asked for before a change, answered (or not) after it: whoever waits for it gets the new answer instead
+  const newer = () => { const s = seen.get(path); return s?.at === changes ? s.data as T : api<T>(path); };
   const p: Promise<T> = request<T>(path).then(d => {
-    if (asked === changes) {
-      seen.set(path, d);
-      if (path === 'summary') try { localStorage.setItem(LAST, JSON.stringify({ shape: SHAPE, month: (d as unknown as Summary).month, data: d })); } catch { /* storage full: only slower next time */ }
-      listeners.forEach(f => f(path));
-    }
+    if (asked !== changes) return newer();
+    seen.set(path, { data: d, at: asked });
+    if (path === 'summary') try { localStorage.setItem(LAST, JSON.stringify({ shape: SHAPE, month: (d as unknown as Summary).month, data: d })); } catch { /* storage full: only slower next time */ }
+    listeners.forEach(f => f(path));
     return d;
-  }).finally(() => { if (coming.get(path) === p) coming.delete(path); });
+  }, e => { if (asked !== changes && getToken()) return newer(); throw e; }).finally(() => { if (coming.get(path) === p) coming.delete(path); });
   coming.set(path, p);
   return p;
 }
 
+const READ = 25_000, WRITE = 45_000, UPLOAD = 300_000;   // how long to wait for an answer: a closed month or a restored copy is big
 async function request<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const token = getToken(), body = init.body ? JSON.stringify(init.body) : undefined, write = !!(body || init.method);
+  const signal = AbortSignal.timeout(!write ? READ : (body?.length ?? 0) > 100_000 ? UPLOAD : WRITE);
+  const lost = (): never => { throw !signal.aborted ? new ApiError(0, 'No connection')
+    : new ApiError(0, write ? "Your Millim didn't answer. Check whether this was saved before you try again." : "Your Millim didn't answer. Try again.", write); };
   const res = await fetch(`/api/${path}`, {
-    method: init.method ?? (init.body ? 'POST' : 'GET'),
-    headers: { Authorization: `Bearer ${getToken()}`, ...(init.body ? { 'content-type': 'application/json' } : {}) },
-    body: init.body ? JSON.stringify(init.body) : undefined,
-    ...(init.body || init.method ? {} : { signal: AbortSignal.timeout(25_000) }),
-  }).catch(() => { throw new ApiError(0, 'No connection'); });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) { clearToken(); location.hash = '#/'; location.reload(); }
-  if (!res.ok) throw new ApiError(res.status, data.error ?? `Request failed (${res.status})`);
-  return data as T;
+    method: init.method ?? (body ? 'POST' : 'GET'), body, signal,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+  }).catch(lost);
+  // null: it isn't an answer of Millim's, or only a part of one arrived (a connection that broke, a Wi-Fi sign-in page)
+  const data = await res.json().catch(e => (signal.aborted ? lost() : (console.warn(path, e), null))) as (T & { error?: string }) | null;
+  if (res.status === 401 && getToken() === token) { clearToken(); sessionStorage.setItem('millim.out', '1'); location.hash = '#/'; location.reload(); }
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? "Your Millim isn't working right now. Try again in a minute.");
+  if (data === null) throw new ApiError(0, "The answer didn't arrive completely. Try again.");
+  return data;
 }
 
-/** Ask the server whether a token works (used by the sign-in screen). */
+/** Ask the server whether a token works (used by the sign-in screen). Throws when nobody can say. */
 export async function checkToken(t: string): Promise<boolean> {
-  const res = await fetch('/api/summary', { headers: { Authorization: `Bearer ${t}` } });
-  return res.status !== 401;
+  const res = await fetch('/api/summary', { headers: { Authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(READ) });
+  if (!res.ok && res.status !== 401) throw new ApiError(res.status, "Your Millim isn't working right now. Try again in a minute.");
+  return res.ok;
 }
 
 // ---- shapes returned by the Worker ----
@@ -95,7 +118,7 @@ export interface Summary {
   widget?: { showOwed: boolean; incomeInRecent: boolean };
   investments: { value: number; cost: number; pl: number; positions: { symbol: string; shares: number; avgCost: number; price?: number; value?: number; pl?: number; plPct?: number }[] };
   netWorth: number; review: number;
-  recent: Pick<Entry, 'date' | 'amount' | 'type' | 'merchant' | 'category' | 'needsReview'>[];
+  recent: (Pick<Entry, 'date' | 'amount' | 'type' | 'merchant' | 'category' | 'needsReview'> & { currency?: string })[]; // currency: only when it isn't yours
 }
 /** The Credit card screen. */
 export type CardPlan = Plan;

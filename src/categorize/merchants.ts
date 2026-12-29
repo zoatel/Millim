@@ -1,8 +1,10 @@
 /**
- * Merchant clean-up and category rules.
- * CIB truncates merchant names (~15 chars) and prefixes payment gateways (PAYMOB, GEIDEA, ...),
- * so we strip gateways first, then match on the cleaned name.
+ * What a payment's place is called, and its category: from the bank's text ("PAYMOB- TheBasi", "KFC 0123 CAIRO E 07").
+ * The bank cuts names (15 letters in an SMS, 20 to 25 on a statement), puts the payment company in front and the city
+ * behind. Chains are in chains.ts; everything else keeps its own name, tidied, as Uncategorized.
  */
+import { CHAINS } from './chains.ts';
+import { otherKind, suggestCategory } from './suggest.ts';
 
 export const CATEGORIES = [
   'Food & Drinks', 'Food Delivery', 'Groceries', 'Transport', 'Shopping', 'Clothing', 'Subscriptions',
@@ -11,107 +13,177 @@ export const CATEGORIES = [
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-const GATEWAYS = /^(?:(?:PAYMOBS?|GEIDEA|OPAY_PF|FAWRYPF|KASHIER|PAYTABS|Accept)[\s-]*|(?:PAYPAL|PP|DLO|DLOCAL|PADDLE(?:\.NET)?|SQ|SUMUP|EBANX|2CO(?:\.COM)?)\s*\*\s*|WWW\.)/i;
-// Statement lines end with city / terminal codes: "TEST CAFE CAIRO", "NETFLIX.COM Amsterdam", "Btech Qena"
-const LOCATION = /\s+(?:NEW CAIRO|CAIRO|GIZA|SHEIKH ZAYED|NASR CITY|HELIOPOLIS|HURGHADA|SHARM EL SHEIKH?|LUXOR|ASWAN|MANSOURA|TANTA|ISMAILIA|PORT SAID|SUEZ|ASSIUT|MINYA|ZAGAZIG|DAMIETTA|FAYOUM|BENI SUEF|SOHAG|DUBLIN|LONDON|LUXEMBOURG|SINGAPORE|SAN FRANCISCO|ALEX(?:ANDRIA)?|MAADI|DOWNTOWN|MARSA MATROH|6TH OCT|QENA|MOUNTAIN VIEW|STOCKHOLM|AMSTERDAM|CORK|PHOENIX|GENEVA|NULL|EPP)\b.*$/i;
-
-/**
- * [pattern on the cleaned name, display name, category] — first match wins.
- * Only chains and services everyone shares belong here. A person's own places (their canteen, a local shop) are
- * place rules in D1 (`state.rules.places`, More → Places), with patterns for spellings that vary.
- */
-const RULES: [RegExp, string, Category][] = [
-  [/^uber/i, 'Uber', 'Transport'],
-  [/^line \d|metro(?! ?(?:market|mkt|store|super))/i, 'Cairo Metro', 'Transport'],
-  [/talabat/i, 'Talabat', 'Food Delivery'],
-  [/breadfast/i, 'Breadfast', 'Groceries'],
-  [/rabbit/i, 'Rabbit', 'Groceries'],
-  [/gomla/i, 'Gomla Market', 'Groceries'],
-  [/^bim/i, 'BIM', 'Groceries'],
-  [/nada ma/i, 'Nada Market', 'Groceries'],
-  [/butcher(?!'?s? ?burger)/i, 'Butchers', 'Groceries'],
-  [/carrefour|spinneys|seoudi|metro market|kazyon/i, '$&', 'Groceries'],
-  [/beat elkabab|shawerma|shawarma|ibnalsham|mataeim|smoothie|teds |etoile|starbucks|costa|cilantro/i, '$&', 'Food & Drinks'],
-  [/apple\.com/i, 'Apple (App Store)', 'Subscriptions'],
-  [/youtube super/i, 'YouTube Super Chat', 'Entertainment'],
-  [/youtube/i, 'YouTube Premium', 'Subscriptions'],
-  [/netflix/i, 'Netflix', 'Subscriptions'],
-  [/amazon prime/i, 'Amazon Prime', 'Subscriptions'],
-  [/spotify/i, 'Spotify', 'Subscriptions'],
-  [/spaceship\.com/i, 'Spaceship (domains)', 'Subscriptions'],
-  [/vodafone|bill payment vo|mobile recharge|instapay topup/i, 'Vodafone / Mobile recharge', 'Bills & Phone'],
-  [/vox cinemas/i, 'VOX Cinemas', 'Entertainment'],
-  [/elcinema|ticketsmarche/i, '$&', 'Entertainment'],
-  [/^ea swiss/i, 'EA (games)', 'Entertainment'],
-  [/amazon marketpl/i, 'Amazon', 'Shopping'],
-  [/dubai phone/i, 'Dubai Phone', 'Shopping'],
-  [/^btech|b\.tech/i, 'B.TECH', 'Shopping'],
-  [/thebasi/i, 'The Basics', 'Clothing'],
-  [/shipblu|bosta/i, '$&', 'Shipping'],
-  [/customs/i, 'Egyptian Customs', 'Government & Fees'],
-  [/^bgov/i, 'Government payment', 'Government & Fees'],
-  [/^CIB \(/, '$&', 'Bank Fees'],
-  [/thndr/i, 'Thndr', 'Investing'],
-];
-
-/**
- * More chains and services in Egypt, by category: tried after the rules above. Each is matched as a whole word, so
- * a neighbourhood shop with a similar name isn't taken for one.
- */
-const CHAINS: [Category, [RegExp, string][]][] = [
-  ['Subscriptions', [
-    [/\bdisney ?(?:plus|\+)|disneyplus/i, 'Disney+'], [/\bshahid\b/i, 'Shahid'], [/^watch ?it\b/i, 'Watch iT'], [/^osn\b/i, 'OSN'], [/\btod ?tv\b|^tod\b|\bbein\b/i, 'TOD / beIN'],
-    [/anghami/i, 'Anghami'], [/deezer/i, 'Deezer'], [/^icloud/i, 'iCloud'], [/google ?(?:one|storage)/i, 'Google One'], [/google ?\*? ?play/i, 'Google Play'],
-    [/openai|chatgpt/i, 'ChatGPT'], [/anthropic|claude\.ai/i, 'Claude'], [/midjourney/i, 'Midjourney'], [/^cursor\b/i, 'Cursor'], [/^canva\b/i, 'Canva'], [/^adobe\b/i, 'Adobe'], [/^notion\b/i, 'Notion'],
-    [/^github\b/i, 'GitHub'], [/microsoft.*(?:365|office)|office ?365/i, 'Microsoft 365'], [/^dropbox/i, 'Dropbox'], [/^linkedin/i, 'LinkedIn'], [/^audible/i, 'Audible'], [/crunchyroll/i, 'Crunchyroll'],
-    [/duolingo/i, 'Duolingo'], [/^zoom\.(?:us|com)/i, 'Zoom'], [/^twitch/i, 'Twitch'], [/^patreon/i, 'Patreon'], [/nordvpn|expressvpn|surfshark/i, 'VPN'], [/^tinder/i, 'Tinder'], [/^bumble/i, 'Bumble'], [/^strava/i, 'Strava'],
-    [/hostinger|namecheap|godaddy/i, 'Domains and hosting']]],
-  ['Food Delivery', [[/el ?menus/i, 'elmenus'], [/\botlob\b/i, 'Otlob'], [/mrsool/i, 'Mrsool']]],
-  ['Groceries', [
-    [/metro ?(?:market|mkt|store|super)/i, 'Metro Market'], [/kheir ?zaman/i, 'Kheir Zaman'], [/^oscar\b/i, 'Oscar'], [/gourmet (?:egypt|food)|^gourmet\b/i, 'Gourmet Egypt'], [/hyper ?one/i, 'HyperOne'], [/ragab (?:sons|and)|awlad ragab|ragab aulad/i, 'Awlad Ragab'],
-    [/^lulu\b/i, 'Lulu'], [/^alfa ?market/i, 'Alfa Market'], [/fath ?alla?h?\b/i, 'Fathalla'], [/insta ?shop/i, 'InstaShop'], [/circle ?k\b/i, 'Circle K'], [/on the run/i, 'On the Run']]],
-  ['Food & Drinks', [
-    [/\bmc ?donald/i, "McDonald's"], [/^kfc\b/i, 'KFC'], [/burger king/i, 'Burger King'], [/pizza hut/i, 'Pizza Hut'], [/domino'?s/i, "Domino's"], [/papa ?john/i, "Papa John's"], [/hardee/i, "Hardee's"], [/cook ?door/i, 'Cook Door'],
-    [/^mo'?men\b/i, "Mo'men"], [/buffalo burger/i, 'Buffalo Burger'], [/^bazooka/i, 'Bazooka'], [/butcher'?s? ?burger/i, "Butcher's Burger"], [/^zooba/i, 'Zooba'], [/^gad\b/i, 'Gad'], [/tseppas/i, 'Tseppas'], [/la poire/i, 'La Poire'],
-    [/simonds/i, 'Simonds'], [/^tbs\b|bakery shop/i, 'TBS'], [/^paul\b/i, 'Paul'], [/chili'?s/i, "Chili's"], [/koshary el ?tahrir/i, 'Koshary El Tahrir'], [/abou? tarek/i, 'Abou Tarek'], [/^subway\b/i, 'Subway'], [/baskin/i, 'Baskin Robbins'],
-    [/cinnabon/i, 'Cinnabon'], [/beano'?s/i, "Beano's"], [/caribou/i, 'Caribou Coffee'], [/dunkin/i, 'Dunkin'], [/krispy/i, 'Krispy Kreme'], [/^greco\b/i, 'Greco'], [/primo'?s pizza/i, "Primo's Pizza"], [/texas chicken/i, 'Texas Chicken'],
-    [/pizza king/i, 'Pizza King'], [/^arabiata/i, 'Arabiata'], [/^tabali/i, 'Tabali'], [/willy'?s kitchen/i, "Willy's Kitchen"]]],
-  ['Health', [
-    [/el ?ezaby|\bezaby\b/i, 'El Ezaby Pharmacy'], [/^seif ?(?:pharm|$)/i, 'Seif Pharmacy'], [/\b19011\b/, '19011 Pharmacy'], [/misr pharm/i, 'Misr Pharmacies'], [/roshdy/i, 'Roshdy Pharmacy'], [/chefaa/i, 'Chefaa'], [/yodawy/i, 'Yodawy'], [/vezeeta/i, 'Vezeeta'],
-    [/al ?-?borg (?:lab|scan)/i, 'Al Borg'], [/mokhtabar/i, 'Al Mokhtabar'], [/cairo ?scan/i, 'Cairo Scan'], [/gold'?s gym/i, "Gold's Gym"]]],
-  ['Transport', [
-    [/careem/i, 'Careem'], [/in ?drive\b/i, 'inDrive'], [/^didi\b/i, 'DiDi'], [/^swvl/i, 'Swvl'], [/go ?bus\b/i, 'Go Bus'], [/blue ?bus\b/i, 'Blue Bus'], [/egyptian national rail|^enr\b/i, 'Egyptian Railways'], [/egypt ?air\b/i, 'EgyptAir'],
-    [/^total ?energies|^total\b/i, 'TotalEnergies'], [/^shell\b/i, 'Shell'], [/exxon|\bmobil\b/i, 'Mobil'], [/wat+an[iy]+a/i, 'Wataniya'], [/misr petrol/i, 'Misr Petroleum']]],
-  ['Shopping', [
-    [/^amazon\b(?! ?prime)/i, 'Amazon'], [/^noon\b/i, 'Noon'], [/^jumia/i, 'Jumia'], [/^ikea/i, 'IKEA'], [/^raya\b/i, 'Raya'], [/tradeline/i, 'Tradeline'], [/^2 ?b\b/i, '2B'], [/virgin mega/i, 'Virgin Megastore'], [/^diwan\b/i, 'Diwan'],
-    [/^miniso/i, 'Miniso'], [/^mumuso/i, 'Mumuso'], [/decathlon/i, 'Decathlon'], [/^temu\b/i, 'Temu'], [/ali ?express/i, 'AliExpress']]],
-  ['Clothing', [
-    [/^zara\b/i, 'Zara'], [/^h ?& ?m\b|^h and m\b/i, 'H&M'], [/pull ?(?:&|and|n)? ?bear/i, 'Pull&Bear'], [/bershka/i, 'Bershka'], [/stradivarius/i, 'Stradivarius'], [/waikiki/i, 'LC Waikiki'], [/^defacto/i, 'DeFacto'], [/^max fashion/i, 'Max'],
-    [/town team/i, 'Town Team'], [/american eagle/i, 'American Eagle'], [/^adidas/i, 'Adidas'], [/^nike\b/i, 'Nike'], [/^mobaco/i, 'Mobaco'], [/^ravin\b/i, 'Ravin'], [/cottonil/i, 'Cottonil'], [/daly ?dress/i, 'Dalydress'], [/center ?point|centrepoint/i, 'Centrepoint'],
-    [/^lefties/i, 'Lefties'], [/^mango\b/i, 'Mango'], [/massimo/i, 'Massimo Dutti'], [/^shein\b/i, 'SHEIN'], [/^carina\b/i, 'Carina']]],
-  ['Bills & Phone', [
-    [/^orange(?: (?:egypt|eg|money|cash|recharge|top ?up|bill|telecom).*)?$/i, 'Orange'], [/etisalat|^e ?& ?(?:egypt|money)/i, 'e& (Etisalat)'], [/telecom egypt|^te ?data|^we (?:pay|internet|mobile|store|bill)/i, 'WE'], [/^fawry/i, 'Fawry'],
-    [/petrotrade/i, 'Petrotrade (gas)'], [/town ?gas/i, 'Town Gas'], [/electricity/i, 'Electricity']]],
-  ['Entertainment', [[/^steam(?:games| games|powered)?\b/i, 'Steam'], [/playstation|^psn\b/i, 'PlayStation'], [/^xbox/i, 'Xbox'], [/tazkarti/i, 'Tazkarti'], [/\bimax\b/i, 'IMAX']]],
-  ['Charity', [[/\bresala\b/i, 'Resala'], [/food ?bank/i, 'Egyptian Food Bank'], [/\b57357\b/, '57357 Hospital'], [/magdi ya[ck]oub/i, 'Magdi Yacoub'], [/misr el ?kheir/i, 'Misr El Kheir'], [/\borman\b/i, 'Orman'], [/^mersal\b/i, 'Mersal']]],
-  ['Shipping', [[/^aramex/i, 'Aramex'], [/^dhl\b/i, 'DHL'], [/^fedex/i, 'FedEx'], [/r2s\b/i, 'R2S']]],
-];
-
 export interface MerchantInfo { name: string; category: Category }
 
-export function cleanMerchant(raw: string): string {
-  return raw.replace(GATEWAYS, '').replace(/\s+/g, ' ').trim().replace(LOCATION, '').trim();
+// ---- the bank's extras ----
+
+/** How names were cleaned at first. Saved place rules were made from those names, and rules.ts still looks for them: leave it as it is. */
+const FIRST_GATEWAYS = /^(?:(?:PAYMOBS?|GEIDEA|OPAY_PF|FAWRYPF|KASHIER|PAYTABS|Accept)[\s-]*|(?:PAYPAL|PP|DLO|DLOCAL|PADDLE(?:\.NET)?|SQ|SUMUP|EBANX|2CO(?:\.COM)?)\s*\*\s*|WWW\.)/i;
+const FIRST_CITIES = 'NEW CAIRO|CAIRO|GIZA|SHEIKH ZAYED|NASR CITY|HELIOPOLIS|HURGHADA|SHARM EL SHEIKH?|LUXOR|ASWAN|MANSOURA|TANTA|ISMAILIA|PORT SAID|SUEZ|ASSIUT|MINYA|ZAGAZIG|DAMIETTA|FAYOUM|BENI SUEF|SOHAG|DUBLIN|LONDON|LUXEMBOURG|SINGAPORE|SAN FRANCISCO|ALEX(?:ANDRIA)?|MAADI|DOWNTOWN|MARSA MATROH|6TH OCT|QENA|MOUNTAIN VIEW|STOCKHOLM|AMSTERDAM|CORK|PHOENIX|GENEVA|NULL|EPP';
+const FIRST_LOCATION = new RegExp(`\\s+(?:${FIRST_CITIES})\\b.*$`, 'i');
+export const cleanMerchant = (raw: string) => raw.replace(FIRST_GATEWAYS, '').replace(/\s+/g, ' ').trim().replace(FIRST_LOCATION, '').trim();
+
+/** Payment companies that put their own name before the shop's. */
+const GATEWAY = /^(?:(?:PAYMOBS?|GEIDEA|OPAY[_ ]PF|FAWRY[_ ]?PF|KASHIER|PAYTABS|ACCEPT|PAYSKY|XPAY|FAWATERK|MYFATOORAH|EASYKASH)(?![\p{L}\p{N}])[\s\-_*.]*|(?:PAYPAL|PP|DLO|DLOCAL|PADDLE(?:\.NET)?|SQ|SUMUP|EBANX|2CO(?:\.COM)?|SP|TST|ZTL|IZ|CKO|FS|FSPRG|LEMSQZY|STRIPE|GOOGLE|ALIPAY|KLARNA)\s*\*\s*|(?:HTTPS?:\/\/)?WWW\.)/iu;
+/** The city at the end of a statement line, with the area's code: "CAIRO E 07", "GIZA -12E", "6TH OCT 01". */
+const CITY = new RegExp(`\\s+(?:${FIRST_CITIES}|KAFR EL SHEIKH?|DAMANH?OUR|BEN[HI]?HA|BANHA|SH[EI]BIN EL KOM|(?:EL )?MAHALLA(?: EL K[OU]BRA)?|MIT GHAMR|10TH OF RAMADAN|10TH RAMADAN|6TH? (?:OF )?OCT(?:OBER)?|(?:EL )?OBOUR|NORTH COAST|(?:EL )?ALAMEIN|(?:EL )?GOUNA|DAHAB|MARSA ALAM|MARSA MATROUH|MATROUH|AIN SOKHNA|RAS SEDR|(?:EL )?ARISH|SAFAGA|ASYUT|MENOUFIA|SHARQIA|GHARBIA|DAKAHLIA|QALYUBIA|BEHEIRA|LOS GATOS|LOS ANGELES|NEW YORK|SEATTLE|BERLIN|PARIS|DUBAI|RIYADH|ISTANBUL|LIMASSOL|NICOSIA|TALLINN|VILNIUS|HONG KONG)(?![\\p{L}\\p{N}])`, 'giu');
+const FIRST_CITY = new RegExp(`^\\s+(?:${FIRST_CITIES})$`, 'i');
+/** What follows the city: area codes and the country. */
+const AREA = /^(?:[\s.\-]+(?:[NSEW]|D\s?T|\d{1,2}\s?[A-Z]?|EG|EGY|EGYPT|EPP|NULL|US|USA|GB|IE|NL|SE))*[\s.\-]*$/i;
+/** A word that needs the next one: in "Bank of Alexandria" and "New Cairo Pharmacy" the city is part of the name. */
+const UNFINISHED = /(?:^|\s)(?:EL|AL|THE|LA|LE|NEW|OLD|OF|IN|FLY|DE|DU|FOR|AND|&|ABOU?|ABU|OM|OMM|DAR|BEIT|BAB|WADI|NORTH|SOUTH|EAST|WEST|GREATER|UPPER|SOUQ|SOUK|KHAN|IBN|BANK|AIR)$/i;
+
+/** The place's own words, without the payment company, the city and the area's code. */
+export function ownText(raw: string): string {
+  const all = raw.replace(/\s+/g, ' ').trim(), s = all.replace(GATEWAY, '').replace(/\s\d{7,}(?: \p{L}{2,3})?$/u, '').replace(/[\s,*#_\-]+$/, ''); // a phone or reference number, and the country
+  if (!/\p{L}{2}/u.test(s) && !/\p{L}\d|\d\p{L}/u.test(s)) return all; // nothing but the payment company
+  for (const m of s.matchAll(CITY)) {
+    const before = s.slice(0, m.index), after = s.slice(m.index + m[0].length);
+    if (!/\p{L}{2}|\d\p{L}|\p{L}\d/u.test(before) || UNFINISHED.test(before)) continue;
+    // a city in the middle: a branch ("Test Cafe Cairo Festival"), unless a kind of place follows ("Little London Cafe") or comes first ("Pharmacy Maadi Cairo")
+    if (AREA.test(after) || (FIRST_CITY.test(m[0]) && !suggestCategory(after) && !otherKind(after) && !/^\W*(?:the )?\p{L}+\W*$/iu.test(suggestCategory(before) ? before : ''))) return before;
+  }
+  return s.replace(/\s+(?:(?:[NSEW]\.?|D\s?T)\s*-?\s*|-)\d{2}[A-Z]?$/i, '');
 }
 
-export function categorize(raw?: string, amount?: number): MerchantInfo {
-  if (!raw) return { name: 'Unknown', category: 'Uncategorized' };
-  const name = cleanMerchant(raw);
-  for (const [re, display, category] of RULES) {
-    // '$&' = keep the merchant's own (cleaned) name, only the category is known
-    if (re.test(name)) return { name: display === '$&' ? titleCase(name) : display, category };
+// ---- chains ----
+
+interface Chain { name: string; category: Category; own: boolean }
+interface Spelling { chain: Chain; how: '' | '^' | '='; words: string[] }
+
+/** A name as words, the same however it's typed: "H&M" and "h & m", "Domino's" and "DOMINOS", "B.TECH" and "B TECH", "BIM10" and "BIM 10". */
+export const wordsOf = (s: string) => s.normalize('NFD').replace(/\p{M}|['’`´]/gu, '').toUpperCase().replace(/&/g, ' AND ').replace(/(?<=\p{L})\+/gu, ' PLUS').match(/\p{L}+|\d+/gu) ?? [];
+/** An Arabic word by its sound: articles, double letters and the choice of vowels don't matter ("El Ezaby", "Elezabi"). */
+const soundOf = (w: string) => (/^(?:[EAIU]L|WA?|WE|W[EA]L|AND)$/.test(w) ? '' : w.replace(/^[EA]L(?=\p{L}{4})/u, '').replace(/H$/, '')
+  .replace(/PH/g, 'F').replace(/[SC]H/g, 'X').replace(/([KGTD])H/g, '$1').replace(/[QC]/g, 'K').replace(/J/g, 'G').replace(/V/g, 'F')
+  .replace(/[AEIOUYW]+/g, v => (/[OUW]/.test(v) ? 'U' : /[EIY]/.test(v) ? 'I' : 'A')));
+const once = (sound: string) => sound.replace(/(.)\1+/g, '$1');
+
+const spelled = new Map<string, Spelling>(), sounds = new Map<string, Spelling>();
+for (const [category, text] of CHAINS) for (const line of text.split(/[;\n]/)) {
+  const [label, list] = line.trim().split(/:(?=\s)/); if (!label) continue;
+  const name = label.replace(/^\*/, ''), chain: Chain = { name, category, own: label !== name };
+  for (const x of (list ?? name).split(',')) {
+    const [, marks, said] = x.trim().match(/^([\^=~]*)(.*)$/)!, w = /^[a-z ]+$/.test(said) ? said.toUpperCase().split(' ') : wordsOf(said);
+    (marks.includes('~') ? sounds : spelled).set(marks.includes('~') ? once(w.map(soundOf).join('')) : w.join(''), { chain, how: marks.includes('=') ? '=' : marks.includes('^') ? '^' : '', words: w });
   }
-  for (const [category, chains] of CHAINS) for (const [re, display] of chains) if (re.test(name)) return { name: display, category };
-  return { name: titleCase(name), category: 'Uncategorized' };
+}
+const NAMES = new Set([...spelled.values()].map(x => x.chain.name));
+export const isChain = (name: string) => NAMES.has(name);
+/** A whole name by its sound: "Koshary El Test" and "Kushari Altest" are the same. */
+export const soundsLike = (words: string[]) => words.map(w => once(soundOf(w))).filter(Boolean).join(' ');
+/** Every spelling in order, to find the ones a cut name could be. */
+const sorted = [...spelled.keys()].sort();
+const LONG = 7;
+const soundStarts = new Set([...sounds.keys()].map(x => x.slice(0, 3))); // most names stop here
+
+/** Areas, malls and streets a branch is named after. */
+const AREAS = new Set(`CAIRO GIZA ALEX ALEXANDRIA MAADI DEGLA ZAYED OCTOBER OCT NASR HELIOPOLIS ZAMALEK DOKKI MOHANDESSIN MOHANDESEEN MOHANDSEEN MOHANDISEEN AGOUZA HARAM FAISAL FAYSAL TAGAMOA TAGAMO3 TAGAMOU SETTLEMENT SETTL REHAB MADINATY SHOROUK OBOUR
+ KATAMEYA KATTAMEYA MOKATTAM MOKATAM ABBASEYA ABBASIA ABBASSIA SHOUBRA SHUBRA HELWAN MANIAL SHERATON ALMAZA KORBA ROXY MERGHANY HEGAZ TAHRIR DOWNTOWN RAMSES RAMSIS GIZEH IMBABA MANSOURA TANTA ZAGAZIG ISMAILIA SUEZ DAMIETTA DUMYAT FAYOUM MINYA MENIA ASSIUT ASYUT
+ SOHAG QENA LUXOR ASWAN HURGHADA GOUNA SHARM DAHAB SAFAGA ALAMEIN MARINA MARASSI HACIENDA MATROUH MATROH SAHEL SOKHNA ARISH DAMANHOUR BANHA BENHA MAHALLA RAMADAN SMOUHA SMOHA ROUSHDY GLEEM STANLEY MIAMI MONTAZA MANDARA SPORTING IBRAHIMIA LORAN LOURAN AGAMI STEFANO
+ STARS CFC FESTIVAL ARABIA ARKAN TIVOLI WATERWAY MIVIDA GENENA DANDY MIRAGE SODIC WESTOWN EASTOWN GALLERIA ALMAZAH HYDE DUBAI POINT`.split(/\s+/));
+const AREA_STARTS = new Set([...AREAS].flatMap(a => Array.from({ length: Math.max(0, a.length - 2) }, (_, i) => a.slice(0, i + 3)))); // an area cut short
+const STREETS = new Set('NEW CITY MALL CENTER CENTRE CLUB AIRPORT PLAZA PARK SQUARE ST STREET RD ROAD AVE DISTRICT COMPOUND WALK GATE TOWER EL AL OF THE FIFTH FIRST NORTH SOUTH EAST WEST SHEIKH PORT SAID KAFR BENI SUEF MARSA AIN CROSS DESERT TH'.split(' '));
+const BRANCH = /^(?:\d+|\p{L}|BR|BRANCH|POS|NO|UNIT|EG|EGY|EGYPT|SAE|LLC|LTD|INC|CO|COM|ONLINE|APP|WEB)$/u;
+// kinds that go together: a clothes shop may say "shoes" or "sports shop"
+const near = (a: Category | undefined, b: Category) => a === b || (/^(?:Shopping|Clothing)$/.test(a ?? '') && /^(?:Shopping|Clothing)$/.test(b));
+
+const ARTICLE = /^(?:EL|AL|THE|\p{L}{1,2}|\d+)$/u;
+/** Company names that come before a chain's own. */
+const OWNERS = /^(?:MAF|GOOGLE|FAWRY|VALU|AMERICANA|MANSOUR|ALSHAYA|AZADEA|EGYPT|EGYPTIAN|CAIRO|HYPER|EXPRESS|ONLINE|NEW)$/;
+// apps and websites, which aren't inside another shop: "Kiosk Carrefour Maadi" is a kiosk
+const ANYWHERE = new Set<Category>(['Subscriptions', 'Food Delivery', 'Bills & Phone', 'Entertainment', 'Shipping', 'Government & Fees', 'Investing', 'Charity', 'Uncategorized']);
+
+/** Is this spelling, found at words i to j, really the chain? `cut`: the bank cut the name, so more may have followed. */
+function fits({ chain, how }: Spelling, w: string[], i: number, j: number, cut: boolean): boolean {
+  const c = chain.category, more = w.slice(j).join(' ');
+  const other = (text: string) => (otherKind(text) && !(c === 'Transport' && /TRAVEL|TOUR/.test(text))) || (suggestCategory(text) === 'Health' && c !== 'Health' && c !== 'Charity');
+  if (!how) return c === 'Uncategorized' || (chain.own && !other(more)) || (!other(more) && (!i || (ANYWHERE.has(c) ? !suggestCategory(w.slice(0, i).join(' ')) || near(suggestCategory(w.slice(0, i).join(' ')), c)
+    : w.slice(0, i).every(x => ARTICLE.test(x) || OWNERS.test(x) || near(suggestCategory(x), c)))));
+  if (!w.slice(0, i).every(x => (how === '^' ? ARTICLE : /^(?:\p{L}|\d+)$/u).test(x))) return false;
+  if (how === '^') return !other(more) && (!suggestCategory(more) || near(suggestCategory(more), c));
+  const rest = w.slice(j); if (!rest.length) return !cut;
+  const branch = (x: string, last: boolean) => AREAS.has(x) || (last && cut && AREA_STARTS.has(x));
+  const plain = rest.filter((x, k) => !BRANCH.test(x) && !branch(x, k === rest.length - 1) && !near(suggestCategory(x), c));
+  return plain.every(x => STREETS.has(x)) && (!plain.length || rest.some((x, k) => branch(x, k === rest.length - 1)));
+}
+
+/** The first spelling, in order, that isn't before these letters. */
+function from(letters: string): number {
+  let at = 0; for (let hi = sorted.length; at < hi;) { const m = (at + hi) >> 1; if (sorted[m] < letters) at = m + 1; else hi = m; }
+  return at;
+}
+
+/** The chain a cut name can only be: most of it is there, cut inside a word ("BUFFALO BURG"). Several of one category: the category is certain, the name isn't. */
+function cutChain(w: string[], i: number): Chain | undefined {
+  const rest = w.slice(i).join(''), last = w.at(-1)!.length, could = new Set<Chain>();
+  if (rest.length < 6 || last < 2) return;
+  for (let at = from(rest); sorted[at]?.startsWith(rest); at++) {
+    const a = spelled.get(sorted[at])!; let n = 0;
+    if (a.words.some(x => (n += x.length) === rest.length) || rest.length <= sorted[at].length * (a.words.length > 1 ? 0.7 : 0.75) || (a.how && (last < 3 || i))) continue;
+    if (fits({ ...a, how: '' }, w, i, w.length, true)) could.add(a.chain);
+  }
+  const [first, ...others] = could;
+  return first && others.every(c => c.category === first.category) ? (others.length ? { ...first, own: true } : first) : undefined;
+}
+
+/** "BUTCHERS", cut there, may be a butcher or Butcher's Burger. */
+const doubtful = (key: string, c: Chain) => c.own && sorted.slice(from(key) + 1, from(key) + 9).some(x => x.startsWith(key) && spelled.get(x)!.chain.category !== c.category);
+
+/** The chain a name belongs to: the first and longest spelling that fits. */
+function chainOf(text: string, inWord: boolean, atSpace: boolean): Chain | undefined {
+  const w = wordsOf(text).slice(0, 12), cut = inWord || atSpace, said = w.map(soundOf);
+  for (let i = 0; i < w.length; i++) {
+    const rest = w.slice(i).join(''), short = inWord ? cutChain(w, i) : undefined, heard = soundStarts.has(once(said.slice(i).join('')).slice(0, 3));
+    for (let j = Math.min(w.length, i + 7); j > i; j--) {
+      const part = w.slice(i, j), key = part.join(''), a = spelled.get(key);
+      if (a && fits(a, w, i, j, cut) && !(cut && j === w.length && doubtful(key, a.chain))) return short ?? a.chain;
+      const b = heard && sounds.get(once(said.slice(i, j).join(''))); if (b && fits(b, w, i, j, cut)) return b.chain;
+    }
+    if (short) return short;
+    // a long one joined to the word after it: "GOMLA MARKETOBOUR"
+    for (let n = Math.min(rest.length - 3, 20); n >= LONG; n--) {
+      const a = spelled.get(rest.slice(0, n)); if (!a || a.how) continue;
+      let j = i, end = 0; while (end < n) end += w[j++].length;
+      const joined = w[j - 1].slice(n - end), c = a.chain.category;
+      if (end - n > 2 && ((ANYWHERE.has(c) && j === i + 1) || AREAS.has(joined) || near(suggestCategory(joined), c)) && fits(a, [...w.slice(0, j), joined, ...w.slice(j)], i, j, cut)) return a.chain;
+    }
+  }
+}
+
+/** Lengths at which the bank cuts a name. One less: it was cut at a space, so its last word is whole but more may have followed. */
+const CUTS = new Set([15, 20, 22, 25]);
+/** Did the bank cut this name: maybe inside its last word, or after it? */
+function cutOf(raw: string, text = ownText(raw)): { inWord: boolean; atSpace: boolean } {
+  const s = raw.replace(/\s+/g, ' ').trim(), at = s.indexOf(text) + text.length;
+  return { inWord: CUTS.has(at), atSpace: CUTS.has(at + 1) };
+}
+export const wasCut = (raw: string) => { const c = cutOf(raw); return c.inWord ? 'word' as const : c.atSpace && 'space'; };
+export const isArea = (word: string) => AREAS.has(word) || STREETS.has(word);
+
+/** The words before a branch's area: "CORNER BAKERY" of "CORNER BAKERY NASR CITY 2". Without an area at the end, nothing. */
+export function beforeArea(words: string[]): string[] | undefined {
+  let k = words.length, area = false;
+  for (; k > 1; k--) {
+    const x = words[k - 1], cut = k === words.length && x.length >= 4 && AREA_STARTS.has(x);
+    if (AREAS.has(x) || cut) area = true; else if (!STREETS.has(x) && !BRANCH.test(x)) break;
+  }
+  return area && !AREAS.has(words[k - 1]) ? words.slice(0, k) : undefined;
+}
+
+const known = new Map<string, MerchantInfo>();
+
+export function categorize(raw?: string, _amount?: number): MerchantInfo {
+  if (!raw?.trim()) return { name: 'Unknown', category: 'Uncategorized' };
+  let k = known.get(raw);
+  if (!k) {
+    const text = ownText(raw), cut = cutOf(raw, text);
+    const chain = /^CIB \(/.test(text) ? { name: '', category: 'Bank Fees' as const, own: true } : chainOf(text, cut.inWord, cut.atSpace);
+    k = { name: chain && !chain.own ? chain.name : titleCase(text), category: chain?.category ?? 'Uncategorized' };
+    if (known.size > 5000) known.clear();
+    known.set(raw, k);
+  }
+  return { ...k };
 }
 
 /** A branch or terminal number the bank adds to a name: "9", "07A", "N12". ("Wa2tak" is a word, not a number.) */
@@ -126,10 +198,11 @@ export function withoutCodes(name: string): string {
  * name itself ("Pier 88").
  */
 export function tidyName(name: string): string {
-  const s = withoutCodes(name);
+  const s = NAMES.has(name) ? name : withoutCodes(name); // "Dream 2000" is a chain
   return s !== name && (/\s/.test(s) || /\d{3,}\p{L}?$/u.test(name)) ? s : name;
 }
 
-function titleCase(s: string) {
-  return s.toLowerCase().replace(/\b\p{L}/gu, c => c.toUpperCase()).trim();
+/** Words with a capital each, accents and apostrophes in place. */
+export function titleCase(s: string) {
+  return s.toLowerCase().replace(/(?<![\p{L}\p{N}\p{M}]|[\p{L}\p{M}]{2}['’])\p{L}/gu, c => c.toUpperCase()).trim(); // "O'Neill", "Teddy's", "Café"
 }

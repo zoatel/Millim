@@ -2,14 +2,14 @@
 import { useState } from 'preact/hooks';
 import { ChevronRight, CreditCard, Search } from 'lucide-preact';
 import { api, type CardData, type CardPurchase, type CardPlan } from '../api.ts';
+import { refresh, sayWithUndo } from '../change.ts';
+import { amountIn } from '../amount.ts';
 import { accountOfKind, type AppConfig } from '../../../src/config.ts';
 import { addMonths, lengthThatFits, monthsBetween, statementOf } from '../../../src/ledger/installments.ts';
 import { cairoToday, cur, dayShort, MINUS, money, monthName, MONTHS, shortDate, whole } from '../format.ts';
 import { ask, Blank, Empty, EmptyLine, ErrorLine, Figure, Fold, Sheet, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
 import { AccountSheet } from './Settings.tsx';
 
-const saved = () => dispatchEvent(new Event('millim:refresh'));
-const num = (s: string) => Number(s.replace(/[^\d.]/g, ''));
 /** "December", with the year only when it isn't this one. */
 const monthOf = (ym: string) => (ym.slice(0, 4) === cairoToday().slice(0, 4) ? MONTHS[+ym.slice(5, 7) - 1] : monthName(ym));
 const USUAL = [3, 6, 12, 18, 24];   // the lengths offered first; anything else is typed
@@ -30,10 +30,10 @@ export function Card({ start }: { start?: string }) {
   if (start && !asked && list.data) {
     setAsked(true);
     const p = list.data.purchases.find(x => `${x.date}|${x.amount}` === start), has = p && d.plans.find(x => isFor(x, p));
-    if (has) setOpen({ kind: 'plan', plan: has }); else if (p) setOpen({ kind: 'form', purchase: p });
+    if (has) setOpen({ kind: 'plan', plan: has }); else setOpen(p ? { kind: 'form', purchase: p } : { kind: 'pick' });
   }
   const running = d.plans.filter(p => !finished(p)).sort((a, b) => a.last.localeCompare(b.last)), done = d.plans.filter(finished);
-  const close = () => setOpen(null), after = () => { setOpen(null); reload(); saved(); };
+  const close = () => setOpen(null), after = () => { setOpen(null); refresh(); };
   const gap = d.check?.difference ?? 0;
 
   return (
@@ -75,7 +75,8 @@ export function Card({ start }: { start?: string }) {
       </section>
 
       {open?.kind === 'bill' && <BillSheet d={d} onClose={close} />}
-      {open?.kind === 'details' && conf.data && <AccountSheet c={conf.data} id={accountOfKind('credit')!.id} onClose={close} onSaved={() => { conf.reload(); toast('Saved'); after(); }} />}
+      {open?.kind === 'details' && !conf.data && <Sheet title="Credit card" onClose={close}>{conf.error ? <ErrorLine error={conf.error} retry={conf.reload} /> : <SkeletonRows n={4} />}</Sheet>}
+      {open?.kind === 'details' && conf.data && <AccountSheet c={conf.data} id={accountOfKind('credit')!.id} onClose={close} onSaved={() => { toast('Saved'); after(); }} />}
       {open?.kind === 'plan' && <PlanSheet p={open.plan} onClose={close} onDone={after} onEdit={() => setOpen({ kind: 'form', plan: open.plan, purchase: list.data?.purchases.find(x => isFor(open.plan, x)) })} />}
       {open?.kind === 'pick' && <PickPurchase d={d} list={list} onClose={close} onPick={(purchase, fits) => setOpen({ kind: 'form', plan: open.plan, purchase, fits })} onType={() => setOpen({ kind: 'form', plan: open.plan })} />}
       {open?.kind === 'form' && <PlanForm key={open.purchase?.id ?? 'typed'} d={d} plan={open.plan} purchase={open.purchase} fits={open.fits} onClose={close} onDone={after} onChoose={() => setOpen({ kind: 'pick', plan: open.plan })} />}
@@ -112,7 +113,7 @@ function PlanRow({ p, onClick }: { p: CardPlan; onClick: () => void }) {
     <li><button class="cat" onClick={onClick}>
       <Tile category={p.category ?? 'Shopping'} />
       <span class="cat-main cat-plan">
-        <span class="cat-line"><span class="name"><span class="t">{p.merchant}</span></span><span class="num">{end ? whole(p.total) : `${whole(p.monthly)} a month`}</span></span>
+        <span class="cat-line"><bdi class="name">{p.merchant}</bdi><span class="num">{end ? whole(p.total) : `${whole(p.monthly)} a month`}</span></span>
         {!end && <Progress p={p} />}
         <span class="sub">{p.paidOff ? `Paid off early, ${shortDate(p.paidOff)}` : end ? `Ended in ${monthOf(p.last)}` : `${p.billed} of ${p.months} billed · ${whole(p.left)} left`}</span>
       </span>
@@ -144,11 +145,12 @@ const body = (p: CardPlan, change: object = {}) => ({ id: p.id, merchant: p.merc
 function PlanSheet({ p, onClose, onDone, onEdit }: { p: CardPlan; onClose: () => void; onDone: () => void; onEdit: () => void }) {
   const [busy, setBusy] = useState(false);
   const end = finished(p), next = addMonths(p.first, p.billed);
-  const run = async (f: () => Promise<unknown>, words: string) => { setBusy(true); try { await f(); onDone(); toast(words); } catch (e) { toast(String((e as Error).message)); setBusy(false); } };
-  const early = async () => { if (await ask({ title: 'Paid off early?', text: `The ${whole(p.left)} left stops counting as installments still to come.`, yes: 'Paid off' })) run(() => api('card/plans', { body: body(p, { paidOff: cairoToday() }) }), 'Paid off'); };
+  const run = async (f: () => Promise<unknown>, words: string, undo?: () => Promise<unknown>) => { setBusy(true); try { await f(); onDone(); sayWithUndo(words, undo, refresh); } catch (e) { toast(String((e as Error).message)); setBusy(false); } };
+  const early = async () => { if (await ask({ title: 'Paid off early?', text: `The ${whole(p.left)} left stops counting as installments still to come.`, yes: 'Paid off' })) run(() => put({ paidOff: cairoToday() }), 'Paid off', () => put({ paidOff: undefined })); };
+  const put = (change: object = {}) => api('card/plans', { body: body(p, change) });
   const remove = async () => {
     if (await ask(p.replaces ? { title: "Use the bank's details?", text: 'Your changes to this plan are removed.', yes: 'Use them' } : { title: `Remove ${p.merchant}?`, text: 'The payment itself stays in your activity.', yes: 'Remove', danger: true }))
-      run(() => api(`card/plans?id=${encodeURIComponent(p.id!)}`, { method: 'DELETE' }), p.replaces ? "Back to the bank's details" : 'Removed');
+      run(() => api(`card/plans?id=${encodeURIComponent(p.id!)}`, { method: 'DELETE' }), p.replaces ? "Back to the bank's details" : 'Removed', () => put());
   };
   return (
     <Sheet title={p.merchant} onClose={onClose} footer={<>
@@ -166,7 +168,7 @@ function PlanSheet({ p, onClose, onDone, onEdit }: { p: CardPlan; onClose: () =>
         {p.cost > 0 && <div><dt>Interest</dt><dd class="num">{money(p.cost)}</dd></div>}
       </dl>
       {p.spread && <p class="hint">Counted in your spending month by month.</p>}
-      {p.paidOff ? <button class="btn full" disabled={busy} onClick={() => run(() => api('card/plans', { body: body(p, { paidOff: undefined }) }), 'Still running')}>It isn't paid off</button>
+      {p.paidOff ? <button class="btn full" disabled={busy} onClick={() => run(() => put({ paidOff: undefined }), 'Still running')}>It isn't paid off</button>
         : !end && <button class="btn full" disabled={busy} onClick={early}>I paid it off early</button>}
     </Sheet>
   );
@@ -187,7 +189,7 @@ function PickPurchase({ d, list, onPick, onType, onClose }: { d: CardData; list:
       <ul class="rows pick-list">
         {rows.slice(0, 80).map(({ p, fits }) => <li key={p.id}><button class="tx" onClick={() => onPick(p, fits)}>
           <Tile category={p.category} />
-          <span class="tx-main"><span class="name">{p.merchant}</span><span class="sub">{dayShort(p.date.slice(0, 10), today)}{fits ? ' · fits the missing amount' : ''}</span></span>
+          <span class="tx-main"><span class="name"><bdi class="t">{p.merchant}</bdi></span><span class="sub">{dayShort(p.date.slice(0, 10), today)}{fits ? ' · fits the missing amount' : ''}</span></span>
           <span class="num amount">{money(p.amount)}</span>
         </button></li>)}
       </ul>
@@ -207,7 +209,7 @@ function PlanForm({ d, plan, purchase, fits, onClose, onDone, onChoose }: { d: C
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const total = num(price), even = months > 0 && total > 0 ? Math.round((total / months) * 100) / 100 : 0, each = monthly === null ? even : num(monthly);
+  const total = amountIn(price), even = months > 0 && total > 0 ? Math.round((total / months) * 100) / 100 : 0, each = monthly === null ? even : amountIn(monthly);
   const paid = Math.min(months, billed ?? since), over = Math.round((each * months - total) * 100) / 100;
   // a plan whose count you didn't touch keeps its own start (it may be further ahead than the next statement)
   const first = plan && plan.billed === paid && plan.billed < plan.months ? plan.first : plan && plan.billed === paid && months === plan.months ? plan.first : addMonths(d.latest, 1 - paid);
@@ -222,7 +224,7 @@ function PlanForm({ d, plan, purchase, fits, onClose, onDone, onChoose }: { d: C
   };
   return (
     <Sheet title={plan ? 'Edit installments' : 'Add installments'} onClose={onClose} footer={<><span class="grow" /><button class="btn" onClick={onClose}>Cancel</button><button class="btn primary" disabled={busy || !valid} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></>}>
-      {purchase ? <div class="tied"><Tile category={purchase.category} /><span class="tx-main"><span class="name">{purchase.merchant}</span><span class="sub">{shortDate(purchase.date)} · {money(purchase.amount)}</span></span>
+      {purchase ? <div class="tied"><Tile category={purchase.category} /><span class="tx-main"><span class="name"><bdi class="t">{purchase.merchant}</bdi></span><span class="sub">{shortDate(purchase.date)} · {money(purchase.amount)}</span></span>
         <button class="btn sm" onClick={onChoose}>Change</button></div>
         : <p class="meta-line">Not tied to a payment. <button class="link sm" onClick={onChoose}>Choose the payment</button></p>}
       <label class="field"><span>Name</span><input class="control" value={name} placeholder="Phone, fridge, sofa…" onInput={e => setName((e.target as HTMLInputElement).value)} /></label>
@@ -232,18 +234,18 @@ function PlanForm({ d, plan, purchase, fits, onClose, onDone, onChoose }: { d: C
           {USUAL.map(n => <button type="button" key={n} class={`chip num${!other && months === n ? ' on' : ''}`} aria-pressed={!other && months === n} onClick={() => { setOther(false); setMonths(n); if (monthly !== null && n !== months) setMonthly(null); }}>{n}</button>)}
           <button type="button" class={`chip${other ? ' on' : ''}`} aria-pressed={other} onClick={() => setOther(true)}>Other</button>
         </div>
-        {other && <input class="control num" inputMode="numeric" aria-label="Months" value={months || ''} onInput={e => { setMonths(Math.min(60, num((e.target as HTMLInputElement).value))); setMonthly(null); }} />}
+        {other && <input class="control num" inputMode="numeric" aria-label="Months" value={months || ''} onInput={e => { setMonths(Math.min(60, amountIn((e.target as HTMLInputElement).value) || 0)); setMonthly(null); }} />}
       </div>
       <div class="field-row">
         <label class="field"><span>Each month ({cur()})</span><input class="control num" inputMode="decimal" value={monthly ?? (even || '')} onInput={e => setMonthly((e.target as HTMLInputElement).value)} /></label>
         <label class="field"><span>Billed so far</span><select class="control" value={paid} onChange={e => setBilled(Number((e.target as HTMLSelectElement).value))}>
           {Array.from({ length: (months || 0) + 1 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'None yet' : `${i} of ${months}`}</option>)}</select></label>
       </div>
-      {short ? <p class="error-line">{months} × {money(each)} is less than the price.</p>
+      {short ? <p class="error-line" role="alert">{months} × {money(each)} is less than the price.</p>
         : valid && <p class="hint">The last one is on your {monthName(addMonths(first, months - 1))} statement.{over > 1 && <> With interest, you pay <span class="num">{whole(over)}</span> over the price.</>}</p>}
       {canSpread && <label class="switch-row"><span><b>Count it month by month</b><span class="sub">{spread ? `${whole(each)} a month in your spending` : `All ${whole(total)} counts in ${monthOf(purchase!.date.slice(0, 7))}`}</span></span>
         <input type="checkbox" role="switch" checked={spread} onChange={e => setSpread((e.target as HTMLInputElement).checked)} /></label>}
-      {err && <p class="error-line">{err}</p>}
+      {err && <p class="error-line" role="alert">{err}</p>}
     </Sheet>
   );
 }

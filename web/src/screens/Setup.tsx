@@ -1,26 +1,37 @@
 // First-time setup: a new Millim, before any card digits are known. It starts from your bank
-// statements: they become your history, and they already say most of what the setup needs. Nothing is saved until the
-// history is in (the accounts go last), so closing the page halfway just brings you back here.
+// statements: they become your history, and they already say most of what the setup needs. Nothing is saved on the server
+// until the history is in (the accounts go last), so closing the page halfway just brings you back to the step you were at.
 import type { ComponentChildren } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Lock } from 'lucide-preact';
 import { api, checkToken, setToken, type PlaceList } from '../api.ts';
 import { NamePlaces, toName } from '../namePlaces.tsx';
 import { cairoToday, cur, money, monthName, whole } from '../format.ts';
 import { config, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
-import { combineStatements } from '../../../src/statements/read.ts';
+import { combineStatements, listOf, nextMonth, type Found } from '../../../src/statements/read.ts';
 import { monthSpan, planClose, readFiles, saveClose, StatementPicker, type CloseInputs, type Picked } from '../statementFiles.tsx';
 import { ChooseCopy, CopyFacts, useRestore } from '../copy.tsx';
-import { ConnectPhone, cycleFrom, closesOn, DaySelect, DigitChips } from '../setupParts.tsx';
+import { cardLacks, ConnectPhone, closesOn, DaySelect, DigitChips, NumField } from '../setupParts.tsx';
+import { cycleFrom } from '../accounts.ts';
 
-const num = (s: string) => Number(s.replace(/[^\d.]/g, ''));
-const Frame = ({ step, of = 4, title, sub, children }: { step?: number; of?: number; title: string; sub: string; children: ComponentChildren }) => (
-  <main class="signin"><div class="signin-box setup-box" key={step}>
-    <div class="brand"><b>Millim</b>{step && <span class="scope">Step {step} of {of}</span>}</div>
-    {step && <div class="progress" aria-hidden="true">{Array.from({ length: of }, (_, i) => i + 1).map(i => <i key={i} class={i <= step ? 'on' : ''} />)}</div>}
-    <h1>{title}</h1><p class="subline">{sub}</p>{children}
-  </div></main>
-);
+let moved = false; // the first page opens as it is; every one after it is read out from its title
+function Frame({ step, of = 4, title, sub, children }: { step?: number; of?: number; title: string; sub: string; children: ComponentChildren }) {
+  const h = useRef<HTMLHeadingElement>(null), box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (moved && !box.current!.contains(document.activeElement)) h.current!.focus({ preventScroll: true }); moved = true; }, [step, title]);
+  // return on the keyboard goes on, like tapping the button
+  const enter = (e: KeyboardEvent) => {
+    const t = e.target as HTMLInputElement;
+    if (e.key !== 'Enter' || e.defaultPrevented || t.tagName !== 'INPUT' || t.type === 'checkbox' || t.form || t.closest('.name-places')) return;
+    e.preventDefault(); box.current!.querySelector<HTMLButtonElement>('.setup-box > .row-actions .btn.primary:not(:disabled)')?.click();
+  };
+  return (
+    <main class="signin"><div class="signin-box setup-box" key={step} ref={box} onKeyDown={enter}>
+      <div class="brand"><b>Millim</b>{step && <span class="scope">Step {step} of {of}</span>}</div>
+      {step && <div class="progress" aria-hidden="true">{Array.from({ length: of }, (_, i) => i + 1).map(i => <i key={i} class={i <= step ? 'on' : ''} />)}</div>}
+      <h1 ref={h} tabIndex={-1}>{title}</h1><p class="subline">{sub}</p>{children}
+    </div></main>
+  );
+}
 
 /** Signing in: with the password chosen when Millim was deployed, or with a token (installs set up by hand). */
 export function SignIn({ ways, note }: { ways: { password: boolean; token: boolean }; note?: string }) {
@@ -28,136 +39,176 @@ export function SignIn({ ways, note }: { ways: { password: boolean; token: boole
   const [value, setValue] = useState('');
   const [err, setErr] = useState<string | null>(note ?? null);
   const [busy, setBusy] = useState(false);
+  const [wrong, setWrong] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => { if (matchMedia('(pointer: fine)').matches) field.current?.focus(); }, [byToken]);
   const submit = async (raw: string) => {
+    if (busy) return;
     setErr(null);
     if (byToken) {
       const token = raw.replace(/^Bearer\s+/i, '').trim();
       if (!token) return;
       setBusy(true);
-      if (await checkToken(token).catch(() => false)) { setToken(token); location.reload(); return; }
-      setErr('The server refused this token.'); setBusy(false); return;
+      const ok = await checkToken(token).catch(() => null);
+      if (ok) { setToken(token); location.reload(); return; }
+      setErr(ok === null ? "Couldn't reach your Millim. Check your connection." : "This token isn't right. Copy it again, all of it."); setBusy(false); return;
     }
     setBusy(true);
     try {
-      const res = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: raw }) });
+      const res = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: raw }), signal: AbortSignal.timeout(25_000) });
       const j = await res.json().catch(() => ({})) as { token?: string; error?: string };
       if (j.token) { setToken(j.token); location.reload(); return; }
-      setErr(j.error ?? `The server answered ${res.status}.`);
-    } catch { setErr("Couldn't reach the server. Check your connection."); }
+      setErr(j.error ?? 'Something went wrong. Try again in a minute.'); setWrong(res.status === 403);
+    } catch { setErr("Couldn't reach your Millim. Check your connection."); }
     setBusy(false);
   };
   const paste = async () => { try { const t = await navigator.clipboard.readText(); setValue(t); submit(t); } catch { setErr("Couldn't read the clipboard. Paste the token in the field."); } };
   if (!ways.password && !ways.token)
-    return <Frame title="Almost there" sub="This Millim has no password yet, so nobody can sign in. In Cloudflare, open your Worker's Settings, then Variables and Secrets. Add a secret called SETUP_PASSWORD with at least 10 characters, then reload this page."><div class="row-actions"><button class="btn primary" onClick={() => location.reload()}>Reload</button></div></Frame>;
+    return <Frame title="Almost there" sub="This Millim has no password yet, so nobody can sign in. In Cloudflare, open your Millim's Settings, then Variables and Secrets. Add a secret called SETUP_PASSWORD with at least 10 characters, then reload this page."><div class="row-actions"><button class="btn primary" onClick={() => location.reload()}>Reload</button></div></Frame>;
   return (
-    <Frame title={byToken ? 'Sign in' : 'Welcome to Millim'} sub={byToken ? 'Paste your API token. It stays on this device only.' : 'Enter the password you chose when you deployed Millim.'}>
+    <Frame title={byToken ? 'Sign in' : 'Welcome to Millim'} sub={byToken ? 'Paste your token. It stays on this device only.' : 'Enter the password you chose when you made your Millim.'}>
       <form onSubmit={e => { e.preventDefault(); submit(value); }}>
         <label class="field"><span>{byToken ? 'Token' : 'Password'}</span>
           {byToken
-            ? <input class="control" value={value} autoComplete="off" autoCapitalize="off" spellcheck={false} onInput={e => setValue((e.target as HTMLInputElement).value)} />
-            : <input class="control" type="password" value={value} autoComplete="current-password" onInput={e => setValue((e.target as HTMLInputElement).value)} />}</label>
-        {err && <p class="error-line">{err}</p>}
+            ? <input ref={field} class="control" value={value} autoComplete="off" autoCapitalize="off" spellcheck={false} onInput={e => setValue((e.target as HTMLInputElement).value)} />
+            : <input ref={field} class="control" type="password" value={value} autoComplete="current-password" onInput={e => setValue((e.target as HTMLInputElement).value)} />}</label>
+        {err && <p class="error-line" role="alert">{err}</p>}
+        {wrong && !byToken && <p class="hint">Forgot it? In Cloudflare, open your Millim's Settings, then Variables and Secrets, and give SETUP_PASSWORD a new value.</p>}
         <div class="row-actions">
           {byToken && <button type="button" class="btn" onClick={paste} disabled={busy}>Use copied token</button>}
           <button class="btn primary" disabled={busy || !value.trim()}>{busy ? 'Checking…' : 'Sign in'}</button>
         </div>
-        {ways.password && <button type="button" class="link sm" onClick={() => { setByToken(!byToken); setValue(''); setErr(null); }}>{byToken ? 'Use the password instead' : 'I have a token'}</button>}
+        {ways.password && ways.token && <button type="button" class="link sm" onClick={() => { setByToken(!byToken); setValue(''); setErr(null); }}>{byToken ? 'Use the password instead' : 'I have a token'}</button>}
       </form>
     </Frame>
   );
 }
 
+// Choosing the files and filling this in is work, and step 3 sends people to their bank's app: an iPhone can close Millim
+// meanwhile. So it stays on this device until the setup is done, or for a day.
+const DRAFT = 'millim.setup', FILES = 'millim.setup.files';
+interface Draft { at: number; step: number; files: number; debit: Account; card: Account; withCard: boolean; salary?: number; balance?: number; owed?: number; settled: boolean; filled: string }
+const keep = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { localStorage.removeItem(k); } }; // too big to keep: they're chosen again
+export const forgetDraft = () => { localStorage.removeItem(DRAFT); localStorage.removeItem(FILES); };
+function lastDraft(): { files: Picked[]; draft: Partial<Draft> } {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT) ?? 'null') as Draft | null, files = (JSON.parse(localStorage.getItem(FILES) ?? '[]') as Picked[]).map((p, i) => ({ ...p, id: -1 - i }));
+    if (d && Date.now() - d.at < 864e5) return { files, draft: { ...d, step: files.length < d.files ? 1 : d.step } };
+  } catch { /* not readable: start again */ }
+  forgetDraft(); return { files: [], draft: {} };
+}
+
 export function Setup({ onDone }: { onDone: () => void }) {
-  const [step, setStep] = useState(1);
-  const c = config();
-  const [picked, setPicked] = useState<Picked[]>([]);
-  const [debit, setDebit] = useState<Account>({ ...c.accounts.find(a => a.kind === 'current')! });
-  const [card, setCard] = useState<Account>({ ...c.accounts.find(a => a.kind === 'credit')! });
-  const [withCard, setWithCard] = useState(false);
+  const [was] = useState(lastDraft), c = config();
+  const [step, setStep] = useState(was.draft.step ?? 1);
+  const [picked, setPicked] = useState<Picked[]>(was.files);
+  const [debit, setDebit] = useState<Account>(was.draft.debit ?? { ...c.accounts.find(a => a.kind === 'current')! });
+  const [card, setCard] = useState<Account>(was.draft.card ?? { ...c.accounts.find(a => a.kind === 'credit')! });
+  const [withCard, setWithCard] = useState(was.draft.withCard ?? false);
   const [typing, setTyping] = useState({ debit: false, card: false });
-  const [salary, setSalary] = useState('');
-  const [balance, setBalance] = useState('');
-  const [owed, setOwed] = useState('');
-  const [settled, setSettled] = useState(false);
+  const [salary, setSalary] = useState(was.draft.salary ?? undefined);
+  const [balance, setBalance] = useState(was.draft.balance ?? undefined);
+  const [owed, setOwed] = useState(was.draft.owed ?? undefined);
+  const [settled, setSettled] = useState(was.draft.settled ?? false);
+  const [filled, setFilled] = useState(was.draft.filled ?? '');   // what was filled in from the statements: only done again when they say something else
   const [added, setAdded] = useState<{ count: number; months: string[] } | null>(null);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const run = async (f: () => Promise<void>) => { setBusy(true); setErr(null); try { await f(); } catch (x) { setErr(String((x as Error).message)); } setBusy(false); };
+  const to = (n: number) => { setErr(null); setTried(false); setTyping({ debit: false, card: false }); setStep(n); scrollTo(0, 0); };
 
   // ---- or a copy of another Millim: everything is in it, so only the iPhone is left ----
   const [restored, setRestored] = useState(false);
-  const copy = useRestore(async () => {
+  const copy = useRestore(async info => {
+    forgetDraft();
     const next = await api<AppConfig>('config').catch(() => null);
     if (!next) { location.reload(); return; }
-    localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', '1'); useConfig(next);
-    setRestored(true); setStep(5); scrollTo(0, 0);
+    localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', info.lastMessage || '1'); useConfig(next);
+    setRestored(true); to(5);
   });
 
   // ---- what the statements hold ----
-  const reading = picked.some(p => p.state === 'reading');
+  const reading = picked.some(p => p.state === 'reading'), locked = picked.filter(p => p.state === 'locked').length;
   const all = useMemo(() => combineStatements(readFiles(picked)), [picked]);
-  const accountMonths = Object.keys(all.debit), cardMonths = all.credit.map(s => s.month);
+  const accountMonths = Object.keys(all.debit).sort(), cardMonths = all.credit.map(s => s.month);
   const lines = Object.values(all.debit).reduce((t, l) => t + l.length, 0) + all.credit.reduce((t, s) => t + s.txns.length, 0);
   const has = accountMonths.length + cardMonths.length > 0;
   const last = all.credit.at(-1);
-  // the newest statement that can be out: last month's for the account, this month's or last month's for the card
-  const lastMonth = new Date(Date.UTC(+cairoToday().slice(0, 4), +cairoToday().slice(5, 7) - 2, 1)).toISOString().slice(0, 7), word = (m: string) => monthName(m).split(' ')[0];
-  const newer = ([[accountMonths, 'account'], [cardMonths, 'credit card']] as const).filter(([m]) => m.length && [...m].sort().at(-1)! < lastMonth)
-    .map(([m, what]) => `Your ${what} statements stop at ${word([...m].sort().at(-1)!)}. If ${word(lastMonth)}'s is out, add it too.`);
+  // the ones that can be out by now: last month's for the account, and this month's for the card once it has closed
+  const today = cairoToday(), lastMonth = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
+  const cardOut = all.found.closesOn && +today.slice(8) > all.found.closesOn.day + 3 ? today.slice(0, 7) : lastMonth;
+  const word = (m: string) => (m.slice(0, 4) === today.slice(0, 4) ? monthName(m).split(' ')[0] : monthName(m));
+  const newer = ([[accountMonths, 'account', lastMonth], [cardMonths, 'credit card', cardOut]] as const).flatMap(([have, what, until]) => {
+    const out: string[] = []; if (have.length) for (let m = nextMonth(have.at(-1)!); m <= until; m = nextMonth(m)) out.push(m);
+    return out.length ? [`Your ${what} statements stop at ${word(have.at(-1)!)}. ${out.length === 1 ? `If ${word(out[0])}'s is out, add it too.` : `Add ${out.length === 2 ? listOf(out.map(word)) : `${word(out[0])} to ${word(out.at(-1)!)}`} too.`}`] : [];
+  });
+  const gaps = [...(locked && has ? [`${locked === 1 ? 'One file still needs its' : `${locked} files still need their`} password, so ${locked === 1 ? "it isn't" : "they aren't"} counted.`] : []), ...newer, ...all.notes];
+
+  useEffect(() => { if (step < 4) keep(DRAFT, { at: Date.now(), step, files: picked.filter(p => p.state === 'done').length, debit, card, withCard, salary, balance, owed, settled, filled } satisfies Draft); }, [step, picked, debit, card, withCard, salary, balance, owed, settled, filled]);
+  useEffect(() => { if (step < 4 && !reading) keep(FILES, picked.filter(p => p.state === 'done').map(({ file, ...p }) => p)); }, [picked, reading]);
 
   const useFound = () => {
-    const f = all.found;
-    if (f.accountNumbers.length) setDebit({ ...debit, numbers: f.accountNumbers });
-    if (f.cardNumbers.length) {
-      setWithCard(true);
-      setCard({ ...card, numbers: f.cardNumbers, creditLimit: f.creditLimit, dueDay: f.dueDay, cycleStartDay: f.closesOn ? cycleFrom(f.closesOn.day) : undefined });
+    const f = all.found, now = JSON.stringify(f), before = filled ? JSON.parse(filled) as Found : undefined;
+    if (now !== filled) {
+      // what you typed yourself stays, beside what the statements say
+      const own = (a: Account, found?: string[]) => a.numbers.filter(n => !found?.includes(n));
+      if (f.accountNumbers.length) setDebit({ ...debit, numbers: [...new Set([...f.accountNumbers, ...own(debit, before?.accountNumbers)])] });
+      if (f.cardNumbers.length) {
+        setWithCard(true);
+        setCard({ ...card, numbers: [...new Set([...f.cardNumbers, ...own(card, before?.cardNumbers)])], creditLimit: f.creditLimit ?? card.creditLimit, dueDay: f.dueDay ?? card.dueDay, cycleStartDay: f.closesOn ? cycleFrom(f.closesOn.day) : card.cycleStartDay });
+      }
+      if (f.salary) setSalary(f.salary.amount);
+      // paid already, if the account's statements show it after the card's statement came out
+      if (last) setSettled(Object.values(all.debit).flat().filter(t => t.kind === 'card_payment' && t.date.slice(0, 7) >= last.month && t.date >= (last.txns.map(t => t.posted).sort().at(-1) ?? '')).reduce((t, x) => t - x.amount, 0) >= last.amountDue - 1);
+      setFilled(now);
     }
-    if (f.salary) setSalary(whole(f.salary.amount));
-    // paid already, if the account's statements show it after the card's statement came out
-    if (last) setSettled(Object.values(all.debit).flat().filter(t => t.kind === 'card_payment' && t.date.slice(0, 7) >= last.month && t.date >= (last.txns.map(t => t.posted).sort().at(-1) ?? '')).reduce((t, x) => t - x.amount, 0) >= last.amountDue - 1);
-    setErr(null); setStep(2); scrollTo(0, 0);
+    to(2);
   };
 
+  // what step 2 still needs, said when Continue is pressed
   const clash = withCard ? debit.numbers.find(n => card.numbers.includes(n)) : undefined;
-  const cardReady = !withCard || (card.numbers.length > 0 && !!card.creditLimit && !!card.cycleStartDay && !!card.dueDay);
-  const ready = (debit.numbers.length > 0 || (withCard && card.numbers.length > 0)) && cardReady && !clash && !typing.debit && !(withCard && typing.card);
+  const lacks = clash ? `••${clash} is on both accounts. Remove it from one.`
+    : typing.debit || (withCard && typing.card) ? 'Type all 4 digits.'
+    : !debit.numbers.length && !withCard ? 'Add the last 4 digits of your debit card or account number.'
+    : withCard ? cardLacks(card) : '';
 
   const finish = () => run(async () => {
     const accounts = [debit, withCard ? card : { ...card, numbers: [] }];
-    if (num(salary) > 0) await api('settings', { body: { salary: num(salary) } });
-    if (has) {
+    if (salary !== undefined) await api('settings', { body: { salary } });
+    const history = { debit: all.debit, credit: withCard ? all.credit : [] }, months = [...accountMonths, ...history.credit.map(s => s.month)];
+    if (months.length) {
       const before = config(), inputs = await api<CloseInputs>('close/inputs');
+      const work = (now: CloseInputs) => {
+        const plan = planClose(now, history);
+        if (plan.result.state.lastStatement && settled) plan.result.state.lastStatement.settled = true;
+        return plan;
+      };
       try {
         useConfig({ ...before, accounts });                    // the months are worked out with the accounts you just checked
-        const plan = planClose(inputs, { debit: all.debit, credit: withCard ? all.credit : [] });
-        if (plan.result.state.lastStatement && settled) plan.result.state.lastStatement.settled = true;
-        await saveClose(plan);
+        await saveClose(work(inputs), work);
       } finally { useConfig(before); }
-      setAdded({ count: lines, months: [...accountMonths, ...(withCard ? cardMonths : [])] });
+      setAdded({ count: withCard ? lines : lines - all.credit.reduce((t, s) => t + s.txns.length, 0), months });
     }
-    if (balance.trim() && debit.numbers.length) await api('anchor', { body: { account: debit.id, value: num(balance) } });
-    if (owed.trim() && withCard) await api('anchor', { body: { account: card.id, value: num(owed) } });
+    if (balance !== undefined && debit.numbers.length) await api('anchor', { body: { account: debit.id, value: balance } });
+    if (owed !== undefined && withCard) await api('anchor', { body: { account: card.id, value: owed } });
     // last: from here on, this Millim counts as set up
     const next = await api<AppConfig>('config', { body: { accounts } });
     localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', '1'); useConfig(next);
+    forgetDraft();
     // with a history, the places in it that Millim doesn't know come next
-    const todo = has ? toName(await api<PlaceList>('places').catch(() => undefined)) : { places: 0, same: 0 };
-    setStep(todo.places + todo.same ? 4 : 5); scrollTo(0, 0);
+    const todo = months.length ? toName(await api<PlaceList>('places').catch(() => undefined)) : { places: 0, same: 0 };
+    to(todo.places + todo.same ? 4 : 5);
   });
-  const amount = (label: string, value: string, set: (v: string) => void, hint: string) => (
-    <label class="field"><span>{label}</span>
-      <span class="amount-input"><input class="control num" inputMode="decimal" value={value} onInput={e => set((e.target as HTMLInputElement).value)} /><span class="unit">{cur()}</span></span>
-      <span class="hint">{hint}</span></label>
-  );
-  const back = (to: number) => <button class="btn" disabled={busy} onClick={() => { setErr(null); setStep(to); scrollTo(0, 0); }}>Back</button>;
+  const back = (n: number) => <button type="button" class="btn" disabled={busy} onClick={() => to(n)}>Back</button>;
 
   const of = has || picked.length ? 5 : 4;
 
   if (step === 1 && (copy.info || copy.err)) return (
     <Frame title="Restore your copy" sub={copy.info ? 'Everything in it comes back: your history, places, people and settings.' : 'Nothing was changed.'}>
       {copy.info && <CopyFacts info={copy.info} />}
-      {copy.err && <p class="error-line">{copy.err}</p>}
-      {copy.share !== null ? <span class="bar"><i style={{ width: `${copy.share * 100}%` }} /></span> : <ChooseCopy words="Choose another file" onChange={copy.choose} />}
+      {copy.err && <p class="error-line" role="alert">{copy.err}</p>}
+      {copy.share !== null ? <span class="bar" role="progressbar" aria-label="Restoring" aria-valuenow={Math.round(copy.share * 100)}><i style={{ width: `${copy.share * 100}%` }} /></span> : <ChooseCopy words="Choose another file" onChange={copy.choose} />}
       <div class="row-actions"><button class="btn" disabled={copy.share !== null} onClick={copy.clear}>Back</button>{copy.info && <button class="btn primary" disabled={copy.share !== null} onClick={copy.restore}>{copy.share !== null ? 'Restoring…' : 'Restore'}</button>}</div>
     </Frame>
   );
@@ -171,11 +222,11 @@ export function Setup({ onDone }: { onDone: () => void }) {
           {cardMonths.length > 0 && <li>Credit card: {monthSpan(cardMonths)}</li>}
         </ul>
       </div>}
-      {has && !reading && newer.length > 0 && <p class="note">{newer.join(' ')}</p>}
-      {!reading && all.notes.map(n => <p class="note" key={n}>{n}</p>)}
+      {!reading && gaps.length > 0 && <div class="gaps"><ul>{gaps.map(n => <li key={n}>{n}</li>)}</ul>{has && <p>You can also add statements later.</p>}</div>}
       {picked.length > 0
-        ? <div class="row-actions"><button class="btn primary" disabled={!has || reading} onClick={useFound}>{reading ? 'Reading…' : 'Continue'}</button></div>
-        : <><button type="button" class="link sm" onClick={() => setStep(2)}>I don't have any statements</button>
+        ? <><div class="row-actions"><button class="btn primary" disabled={!has || reading} onClick={useFound}>{reading ? 'Reading…' : 'Continue'}</button></div>
+          {!has && !reading && !locked && <button type="button" class="link sm" onClick={() => to(2)}>Continue without statements</button>}</>
+        : <><button type="button" class="link sm" onClick={() => to(2)}>I don't have any statements</button>
           <ChooseCopy words="Restore a copy of my Millim" link onChange={copy.choose} />
           <p class="stays"><Lock size={14} aria-hidden="true" />The PDFs stay on this device.</p></>}
     </Frame>
@@ -190,8 +241,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       {withCard && <>
         <div class="field"><span>Credit card</span>
           <DigitChips label="Credit card digits" value={card.numbers} onChange={numbers => setCard({ ...card, numbers })} onPending={t => setTyping(x => ({ ...x, card: t }))} /></div>
-        <label class="field"><span>Credit limit</span>
-          <span class="amount-input"><input class="control num" inputMode="decimal" value={card.creditLimit ? whole(card.creditLimit) : ''} onInput={e => { const v = num((e.target as HTMLInputElement).value); setCard({ ...card, creditLimit: v > 0 ? v : undefined }); }} /><span class="unit">{cur()}</span></span></label>
+        <NumField label="Credit limit" value={card.creditLimit} onChange={creditLimit => setCard({ ...card, creditLimit })} />
         <div class="field-row">
           <DaySelect label="Statement closes on" value={closesOn(card.cycleStartDay)} onChange={d => setCard({ ...card, cycleStartDay: cycleFrom(d) })} />
           <DaySelect label="Payment due on" value={card.dueDay} onChange={d => setCard({ ...card, dueDay: d })} />
@@ -199,24 +249,24 @@ export function Setup({ onDone }: { onDone: () => void }) {
         <span class="hint">{!cardMonths.length ? 'Both days are on your card statement.' : all.found.closesOn?.sure ? 'The closing day is worked out from the dates on your statements.' : 'Your statements don\'t show the exact closing day, so check that one.'}</span>
         {!cardMonths.length && has && <p class="note">You haven't added a statement for this card. Your usual month waits for one, because half your spending would be missing.</p>}
       </>}
-      {clash && <p class="error-line">••{clash} is on both accounts. Remove it from one.</p>}
-      <div class="row-actions">{back(1)}<button class="btn primary" disabled={!ready} onClick={() => { setStep(3); scrollTo(0, 0); }}>Continue</button></div>
+      {lacks && (tried || clash) && <p class="error-line" role="alert">{lacks}</p>}
+      <div class="row-actions">{back(1)}<button class="btn primary" onClick={() => (lacks ? setTried(true) : to(3))}>Continue</button></div>
     </Frame>
   );
   if (step === 3) return (
     <Frame step={3} of={of} title="Where you stand today" sub={has ? 'Your statements stop before today, so these come from you. All optional.' : 'All optional. You can add or change these later in Settings.'}>
-      {debit.numbers.length > 0 && amount('Balance now', balance, setBalance, `As the ${c.bank} app shows it. Messages count from here.`)}
-      {withCard && amount('Owed on the credit card now', owed, setOwed, 'The total, not only the last statement.')}
+      {debit.numbers.length > 0 && <NumField label="Balance now" value={balance} onChange={setBalance} minus hint={`As the ${c.bank} app shows it. Messages count from here.`} />}
+      {withCard && <NumField label="Owed on the credit card now" value={owed} onChange={setOwed} minus hint="The total, not only the last statement." />}
       {withCard && last && last.amountDue > 0 && <label class="set-row static boxed"><span class="set-label">{monthName(last.month).split(' ')[0]}'s card statement is paid<span class="sub num">{money(last.amountDue)} {cur()}</span></span>
         <input type="checkbox" role="switch" checked={settled} onChange={e => setSettled((e.target as HTMLInputElement).checked)} /></label>}
-      {amount('Monthly salary', salary, setSalary, all.found.salary ? 'From your last statement. Change it if it has changed since.' : 'If it arrives without a message, Millim recognises it by this amount.')}
-      {err && <p class="error-line">{err}</p>}
-      <div class="row-actions">{back(2)}<button class="btn primary" disabled={busy} onClick={finish}>{busy ? (has ? 'Building your history…' : 'Saving…') : 'Continue'}</button></div>
+      {debit.numbers.length > 0 && <NumField label="Monthly salary" value={salary} onChange={setSalary} hint={all.found.salary ? 'From your last statement. Change it if it has changed since.' : 'If it arrives without a message, Millim recognises it by this amount.'} />}
+      {err && <p class="error-line" role="alert">{err}</p>}
+      <div class="row-actions">{back(2)}<button class="btn primary" disabled={busy || [balance, owed, salary].some(Number.isNaN)} onClick={finish}>{busy ? (has ? 'Building your history…' : 'Saving…') : 'Continue'}</button></div>
     </Frame>
   );
   if (step === 4) return (
     <Frame step={4} of={of} title="Name your places" sub="One tap each. Every payment there changes, past and future.">
-      <NamePlaces done="Continue" onDone={() => { setStep(5); scrollTo(0, 0); }} />
+      <NamePlaces done="Continue" onDone={() => to(5)} />
     </Frame>
   );
   return (

@@ -1,10 +1,10 @@
 // Millim web app: shell, routes, sign-in.
-import { Fragment, render } from 'preact';
-import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
+import { Fragment, render, type ComponentChildren } from 'preact';
+import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks';
 import { ChartColumn, CreditCard, ChevronLeft, ChevronRight, Ellipsis, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
-import { allLoaded, api, getToken, setToken, type Summary } from './api.ts';
+import { allLoaded, api, forget, getToken, openLast, setToken, type Summary } from './api.ts';
 import { go, useRoute } from './nav.ts';
-import { useApi } from './ui.tsx';
+import { ErrorLine, still, useApi } from './ui.tsx';
 import { cairoToday, MONTHS } from './format.ts';
 import { Overview } from './screens/Overview.tsx';
 import { Activity } from './screens/Activity.tsx';
@@ -45,7 +45,7 @@ const NAV = [
 const screens = () => NAV.filter(n => n.path !== '/card' || hasCard());
 const TABS = [...NAV.slice(0, 4), { path: '/more', name: 'More', icon: Ellipsis, group: '' }];
 
-const HINTS: Record<string, string> = { '/card': "What's due, and your installments", '/subscriptions': 'What repeats every month', '/investments': 'What your shares are worth', '/people': 'Friends, family and new names', '/places': 'Shop names and categories',
+const HINTS: Record<string, string> = { '/card': "What's due, and your installments", '/subscriptions': 'What repeats, and what it costs', '/investments': 'What your shares are worth', '/people': 'Friends, family and new names', '/places': 'Shop names and categories',
   '/history': 'Every month side by side', '/statements': "Add the bank's PDFs", '/settings': 'Salary, accounts, theme' };
 const TINT: Record<string, number> = { '/card': 268, '/subscriptions': 255, '/investments': 152, '/people': 14, '/places': 40, '/history': 212, '/statements': 190 };
 function More() {
@@ -82,15 +82,16 @@ function App() {
     return () => clearTimeout(t);
   }, []);
   useEffect(sayAfterReload, []);
-  usePhoneGestures(refreshCount);
+  usePhoneGestures();
+  const month = useToday().slice(0, 7);
   const { scrolled, lifted, compact } = useScrolled();
   useEffect(() => { applyPrefs(); const m = matchMedia('(prefers-color-scheme: dark)'); m.addEventListener('change', applyPrefs); return () => m.removeEventListener('change', applyPrefs); }, []);
 
   const [base, arg, only] = ['/' + (r.split('/')[1] ?? ''), r.split('/')[2], r.split('/')[3]];
-  const screen = base === '/activity' ? <Activity key={k} month={arg} only={only && decodeURIComponent(only)} />
+  const screen = base === '/activity' ? <Activity key={`${k} ${month}`} month={arg} only={only && decodeURIComponent(only)} />
     : base === '/review' ? <Review onDone={refreshCount} />
-    : base === '/people' ? <People />
-    : base === '/places' ? arg === 'name' ? <NameScreen key={k} /> : <Places />
+    : base === '/people' ? <People onChange={refreshCount} />
+    : base === '/places' ? arg === 'name' ? <NameScreen key={k} /> : <Places onChange={refreshCount} />
     : base === '/settings' ? <Settings key={k} start={arg} onChange={refreshCount} />
     : base === '/history' ? <History go={go} />
     : base === '/budgets' ? <Budgets onChange={refreshCount} />
@@ -100,12 +101,18 @@ function App() {
     : base === '/statements' ? <Statements onDone={refreshCount} />
     : base === '/more' ? <More />
     : <Overview go={go} />;
-  const active = NAV.find(n => n.path === base) ?? (base === '/more' ? TABS[4] : NAV[0]);
+  const active = screens().find(n => n.path === base) ?? (base === '/more' ? TABS[4] : NAV[0]);
   const activeTab = TABS.includes(active) ? active : TABS[4];
   // a screen that isn't one of the tabs can go back to where it was opened from
   const deep = !TABS.some(t => t.path === r) && active !== NAV[0];
   const nameOf = (p: string) => (p === '/more' ? 'More' : NAV.find(n => n.path === '/' + (p.split('/')[1] ?? ''))?.name ?? 'Back');
   const back = base === '/places' && arg ? (from === '/review' ? 'Review' : from === '/' ? 'Overview' : 'Places') : from && nameOf(from) !== active.name ? nameOf(from) : base === '/activity' ? 'Overview' : 'More';
+  // the browser's tab and a screen reader say where you are; what was pressed to get here is gone, so the keyboard starts at the new screen
+  const canvas = useRef<HTMLElement>(null), first = useRef(true);
+  useEffect(() => {
+    document.title = active === NAV[0] ? 'Millim' : `${active.name} · Millim`;
+    if (first.current) first.current = false; else if (!document.activeElement || document.activeElement === document.body) canvas.current?.focus({ preventScroll: true });
+  }, [k, active]);
   const goBack = () => (from ? history.back() : go(base === '/activity' ? '/' : base === '/places' && arg ? '/places' : '/more'));
 
   return (
@@ -127,15 +134,16 @@ function App() {
 
       <header class={`phone-bar${scrolled ? ' scrolled' : ''}${lifted ? ' lifted' : ''}`}>
         {deep && <button class="back" onClick={goBack} aria-label={`Back to ${back}`}><ChevronLeft size={24} aria-hidden="true" />{back}</button>}
-        <span class="bar-title" aria-hidden="true">{base === '/' ? MONTHS[+cairoToday().slice(5, 7) - 1] : active.name}</span>
+        <span class="bar-title" aria-hidden="true">{base === '/' ? MONTHS[+month.slice(5, 7) - 1] : active.name}</span>
       </header>
       <div class="pull" aria-hidden="true"><span /></div>
-      <main class="canvas">{screen}</main>
+      <main class="canvas" ref={canvas} tabIndex={-1}><Safe key={k}>{screen}</Safe></main>
 
       <nav class={`tabbar${compact ? ' compact' : ''}`} aria-label="Main" style={{ '--i': TABS.indexOf(activeTab) } as Record<string, number>}>
         {TABS.map(n => (
           <a key={n.path} href={`#${n.path}`} class={n === activeTab ? 'active' : ''} aria-current={n === activeTab ? 'page' : undefined}
-            onClick={e => { if (n === activeTab && base === n.path) { e.preventDefault(); scrollTo({ top: 0, behavior: 'smooth' }); } }}>
+            aria-label={n.path === '/review' && reviewCount ? `Review, ${reviewCount} waiting` : undefined}
+            onClick={e => { if (n === activeTab && base === n.path) { e.preventDefault(); scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' }); } }}>
             <span class="tab-icon"><n.icon size={21} strokeWidth={n === activeTab ? 2.1 : 1.6} aria-hidden="true" />{n.path === '/review' && !!reviewCount && <span class="tab-count num">{reviewCount}</span>}</span>
             <span class="tab-label">{n.name}</span>
           </a>
@@ -170,31 +178,42 @@ function useScrolled() {
 
 const refreshAll = () => dispatchEvent(new Event('millim:refresh'));
 
+/** The day, also when it changes while Millim is open: a new day (or month) loads by itself. Never under an open sheet. */
+function useToday() {
+  const [today, setToday] = useState(cairoToday);
+  useEffect(() => {
+    const t = setInterval(() => { const d = cairoToday(); if (d !== today && !document.hidden && !document.body.classList.contains('sheet-open')) { setToday(d); refreshAll(); } }, 20_000);
+    return () => clearInterval(t);
+  }, [today]);
+  return today;
+}
+
 /**
- * Phone gestures for the Home Screen app, which has no browser reload:
- * pull down at the top of a screen to refresh it, and data refreshes by itself when you come back after a minute.
+ * Phone gestures for the Home Screen app, which has no browser reload: pull down at the top of a screen to refresh it.
+ * Data also refreshes by itself when you come back after a minute, and when the connection does.
  */
-function usePhoneGestures(onRefresh: () => void) {
+function usePhoneGestures() {
   useEffect(() => {
     const el = () => document.querySelector<HTMLElement>('.pull');
     let start: number | null = null, dy = 0;
     const set = (h: number, ready = false, dragging = false) => { const p = el(); if (p) { p.style.height = `${h}px`; p.classList.toggle('ready', ready); p.classList.toggle('drag', dragging); } };
-    const down = (e: TouchEvent) => { start = scrollY <= 0 && !document.body.classList.contains('sheet-open') ? e.touches[0].clientY : null; dy = 0; };
-    const drag = (e: TouchEvent) => { if (start === null) return; dy = Math.max(0, e.touches[0].clientY - start); if (scrollY > 0) { start = null; set(0); return; } set(Math.min(72, dy * 0.45), dy * 0.45 >= 56, true); };
+    const stop = () => { if (start !== null) set(0); start = null; };
+    const down = (e: TouchEvent) => { if (e.touches.length > 1) return stop(); start = scrollY <= 0 && !document.body.classList.contains('sheet-open') ? e.touches[0].clientY : null; dy = 0; };
+    const drag = (e: TouchEvent) => { if (start === null) return; dy = Math.max(0, e.touches[0].clientY - start); if (scrollY > 0) return stop(); set(Math.min(72, dy * 0.45), dy * 0.45 >= 56, true); };
     const up = () => {
-      if (start !== null && dy * 0.45 >= 56) {
-        const p = el(); p?.classList.add('busy'); set(44);
-        refreshAll(); onRefresh();
-        // the spinner stays until the numbers are really here
-        Promise.all([allLoaded(), new Promise(r => setTimeout(r, 500))]).then(() => { p?.classList.remove('busy'); set(0); });
-      } else set(0);
+      if (start === null || dy * 0.45 < 56) return stop();
       start = null;
+      const p = el(); p?.classList.add('busy'); set(44);
+      refreshAll();
+      // the spinner stays until the numbers are really here
+      Promise.all([allLoaded(), new Promise(r => setTimeout(r, 500))]).then(() => { p?.classList.remove('busy'); set(0); });
     };
     let hiddenAt = 0;
-    const vis = () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 60_000) { refreshAll(); onRefresh(); } };
-    addEventListener('touchstart', down, { passive: true }); addEventListener('touchmove', drag, { passive: true }); addEventListener('touchend', up);
-    document.addEventListener('visibilitychange', vis);
-    return () => { removeEventListener('touchstart', down); removeEventListener('touchmove', drag); removeEventListener('touchend', up); document.removeEventListener('visibilitychange', vis); };
+    const vis = () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 60_000) refreshAll(); };
+    const passive = { passive: true };
+    addEventListener('touchstart', down, passive); addEventListener('touchmove', drag, passive); addEventListener('touchend', up); addEventListener('touchcancel', stop);
+    document.addEventListener('visibilitychange', vis); addEventListener('online', refreshAll);
+    return () => { removeEventListener('touchstart', down); removeEventListener('touchmove', drag); removeEventListener('touchend', up); removeEventListener('touchcancel', stop); document.removeEventListener('visibilitychange', vis); removeEventListener('online', refreshAll); };
   }, []);
 }
 
@@ -211,8 +230,8 @@ function usePair() {
     const then = home ? '#/' : '#/settings/phone';
     setS({ busy: true, adding: false });
     if (getToken()) { history.replaceState(null, '', then); location.reload(); return; } // already signed in here
-    const j = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })
-      .then(r => r.json() as Promise<{ token?: string; error?: string }>).catch(() => null);
+    const j = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(25_000) })
+      .then(r => (r.status < 500 ? r.json() as Promise<{ token?: string; error?: string }> : null)).catch(() => null);
     if (!j) { setS({ busy: false, adding: false, error: "Couldn't reach your Millim. Check your connection, then open this again." }); return; } // the code is still good: keep it
     history.replaceState(null, '', j.token ? then : '#/'); // the code doesn't stay in the address
     if (j.token) { setToken(j.token); localStorage.setItem('millim.start', '1'); location.reload(); return; }
@@ -226,38 +245,47 @@ function usePair() {
   return { ...s, use };
 }
 
-/** If a screen can't be drawn, say so, and forget the kept copy of the numbers in case that was the reason. */
+/** One screen that can't be drawn doesn't take the others with it. The kept copy of the numbers goes, in case that was the reason. */
+function Safe({ children }: { children: ComponentChildren }) {
+  const [broken, again] = useErrorBoundary(e => { console.error(e); forget(); });
+  return broken ? <div class="screen narrow"><ErrorLine error="This screen can't be shown right now. Your data is safe." retry={() => { again(); refreshAll(); }} /></div> : <>{children}</>;
+}
 function Guard() {
-  const [broken] = useErrorBoundary(e => { console.error(e); localStorage.removeItem('millim.last'); });
+  const [broken] = useErrorBoundary(e => { console.error(e); forget(); });
   if (broken) return <main class="signin"><div class="signin-box"><h1>Something went wrong</h1><p class="subline">Your data is safe. Reload to carry on.</p><div class="row-actions"><button class="btn primary" onClick={() => location.reload()}>Reload</button></div></div></main>;
   return <Root />;
 }
 
 /** What to show first: signing in, the first-time setup (no card digits yet), or the app. */
 function Root() {
-  const [screen, setScreen] = useState<'loading' | 'signin' | 'setup' | 'app'>(getToken() && isSetUp() ? 'app' : 'loading');
+  const [screen, setScreen] = useState<'loading' | 'signin' | 'setup' | 'app' | 'lost'>(getToken() && isSetUp() ? 'app' : 'loading');
   const [ways, setWays] = useState({ password: false, token: true });
   const pair = usePair();
   const [here, setHere] = useState(false); // "use the browser instead"
-  useEffect(() => {
+  const [out] = useState(() => { const o = sessionStorage.getItem('millim.out'); sessionStorage.removeItem('millim.out'); return o ? 'This device was signed out. Sign in again.' : undefined; });
+  const start = () => {
+    if (screen === 'lost') setScreen('loading');
     if (!getToken()) {
-      fetch('/api/setup').then(r => r.json()).then(w => { if (typeof w.password === 'boolean') setWays(w); }).catch(() => {}).finally(() => setScreen('signin'));
+      fetch('/api/setup', { signal: AbortSignal.timeout(25_000) }).then(r => r.json()).then(w => { if (typeof w.password !== 'boolean') throw w; setWays(w); setScreen('signin'); }).catch(() => setScreen('lost'));
       return;
     }
     // the last copy of the setup is used at once (above); this is the fresh one from the server
     api<AppConfig>('config').then(c => {
       const fresh = JSON.stringify(c), changed = fresh !== localStorage.getItem('millim.config');
       useConfig(c);
-      if (changed) { localStorage.setItem('millim.config', fresh); dispatchEvent(new Event('millim:refresh')); }
+      if (changed) { localStorage.setItem('millim.config', fresh); refreshAll(); }
       setScreen(isSetUp(c) ? 'app' : 'setup');
-    }).catch(() => setScreen('app')); // offline: keep the last copy
-  }, []);
+    }).catch(() => { if (getToken()) setScreen(isSetUp() ? 'app' : 'lost'); }); // offline: keep the last copy
+  };
+  useEffect(start, []);
   if (pair.busy) return <main class="signin" aria-busy="true"><p class="subline">Signing in…</p></main>;
   if (pair.adding) return <AddHome signedIn skip={getToken() ? 'Not now' : 'Use this browser instead'} onSkip={pair.use} />;
   if (screen === 'signin' && canAddHome() && !here && !pair.error && (ways.password || ways.token)) return <AddHome signedIn={false} skip="Use this browser instead" onSkip={() => setHere(true)} />;
-  return screen === 'app' ? <App /> : screen === 'signin' ? <SignIn ways={ways} note={pair.error} /> : screen === 'setup' ? <Setup onDone={() => { location.hash = '#/'; setScreen('app'); }} /> : <main class="signin" aria-busy="true" />;
+  return screen === 'app' ? <App /> : screen === 'signin' ? <SignIn ways={ways} note={pair.error ?? out} /> : screen === 'setup' ? <Setup onDone={() => { location.hash = '#/'; setScreen('app'); }} />
+    : <main class="signin" aria-busy={screen === 'loading'}>{screen === 'lost' && <div class="signin-box"><ErrorLine error="Couldn't reach your Millim. Check your internet, then try again." retry={start} /></div>}</main>;
 }
 
 // your bank, time zone and accounts: the last copy at once (no wait), then a fresh one from the server
 try { useConfig(JSON.parse(localStorage.getItem('millim.config') ?? 'null')); } catch { /* first run */ }
+openLast();
 render(<Guard />, document.getElementById('app')!);

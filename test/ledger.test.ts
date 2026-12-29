@@ -1,7 +1,10 @@
+import './setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toLedger, POLICY } from '../src/ledger/policy.ts';
 import { categorize } from '../src/categorize/merchants.ts';
+import { FEES } from '../src/ledger/fees.ts';
+import { computeStats, lastFullMonth } from '../src/live/stats.ts';
 
 test('purchases and refunds are signed expenses', () => {
   assert.deepEqual(
@@ -35,4 +38,25 @@ test('shared merchants are named in code; anyone else\'s place is a plain cleane
   assert.deepEqual(categorize('GEIDEA KAZYON CAIRO'), { name: 'Kazyon', category: 'Groceries' });
   assert.equal(categorize('PAYMOB- thebasics').category, 'Clothing');
   assert.deepEqual(categorize('PAYMOB TEST CANTEEN 12 CAIRO N 07A'), { name: 'Test Canteen 12', category: 'Uncategorized' });
+});
+
+test('fees at their edges: InstaPay rounds up between its limits, foreign charges round down', () => {
+  assert.deepEqual([1, 500, 501, 1234.5, 1110, 19999, 20000, 90000].map(FEES.instapay), [0.5, 0.5, 0.51, 1.24, 1.11, 20, 20, 20]);
+  assert.deepEqual([0.3, 1.1, 100, 333.33, 999.99].map(a => FEES.fx('Netflix.com', a)), [0, 0.03, 3, 9.99, 29.99]);
+  assert.deepEqual([FEES.fx('CORNER SHOP', 100), FEES.atm('CIB TEST UNIT'), FEES.atm('CIBOLA MALL'), FEES.atm('OTHER BANK 12')], [0, 0, 5, 5]);
+});
+
+test('the last full month ends with its last day, in leap years too', () => {
+  assert.deepEqual(['2028-02-29', '2028-02-28', '2027-02-28', '2026-12-31', '2027-01-30'].map(d => lastFullMonth({ current: d, credit: '2029-01-10' })), ['2028-02', '2028-01', '2027-02', '2026-12', '2026-12']);
+});
+
+test('the usual month: complete months only, without one-offs, household or anything that isn\'t spending', () => {
+  const row = (month: string, amount: number, category = 'Shopping', more = {}) => ({ month, type: 'expense', category, amount, oneOff: false, ...more });
+  const rows = [row('2026-08', 100), row('2026-08', 50, 'Transport'), row('2026-09', 300), row('2026-09', 40000, 'Shopping', { oneOff: true }), row('2026-09', 900, 'Household'), row('2026-09', 5000, 'Transfer', { type: 'transfer' }), row('2026-10', 200), row('2026-10', -20)];
+  const stats = (until: string, incomplete: string[] = []) => { const { months, average, typical, categories } = computeStats(rows, { current: until, credit: '2026-12-10' }, incomplete); return { months, average, typical, categories }; };
+  assert.deepEqual(stats('2026-08-31'), { months: 1, average: 150, typical: 150, categories: { Shopping: 100, Transport: 50 } });
+  assert.deepEqual(stats('2026-09-30'), { months: 2, average: 20225, typical: 225, categories: { Shopping: 200, Transport: 25 } });
+  assert.deepEqual(stats('2026-10-31'), { months: 3, average: 13543.33, typical: 210, categories: { Shopping: 193.33, Transport: 16.67 } });
+  assert.deepEqual(stats('2026-10-31', ['2026-09']), { months: 2, average: 165, typical: 165, categories: { Shopping: 140, Transport: 25 } });
+  assert.equal(computeStats(rows, { current: '2026-10-31' }).months, 0);   // the card has no closed month yet
 });

@@ -11,6 +11,9 @@ export type Kind =
   | 'salary'
   | 'card_payment'           // paying the credit card from the account
   | 'account_transfer_out'   // English "account debited ... transfer to another account"
+  | 'account_debit'          // anything else taken from the account: a cheque, a fee, a loan installment, a transfer
+  | 'account_credit'         // anything else added to it
+  | 'limit_change'           // the credit card's limit was changed (amount: the new one)
   | 'installment_plan'       // an existing purchase converted to installments
   | 'card_statement'
   | 'autopay_notice'
@@ -19,7 +22,7 @@ export type Kind =
   | 'voucher'
   | 'promo'
   | 'info'
-  | 'unknown';               // looks like money moved, but no rule matched → review
+  | 'unknown';               // about money that moved, but not certain enough to book: kept, and its balance still counts
 
 /** How the message affects the money picture. */
 export type Effect =
@@ -46,5 +49,7 @@ export interface ParsedSms {
   availableLimit?: number;   // credit card available limit after the transaction
   reference?: string;
   applePay?: boolean;
+  accountCurrency?: string;  // the account itself is in another currency (e.g. a USD account), so it isn't one of yours in Millim
+  loose?: true;              // read by its parts, because the wording isn't one we know: always worth a look
   extra?: Record<string, string | number>;
 }

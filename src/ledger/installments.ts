@@ -153,11 +153,14 @@ export function installment(p: Pick<Plan, 'total' | 'months' | 'monthly' | 'cost
 
 // ---------- the next bill ----------
 export interface NextBill { month: string; closes: string; due: string; amount: number; purchases: number; installments: number; fee: number; closed: boolean }
-/** What the next statement comes to so far: what you've bought, the installments it bills, and the yearly fee in its month. */
-export function nextBill(known: string | undefined, today: string, purchases: number, monthlyAt: CardPlans['monthlyAt']): NextBill {
+/**
+ * What the next statement comes to so far: what you've bought, the installments it bills, and the yearly fee in its month.
+ * `charged`: the fee is on the card already, so it's part of `purchases`.
+ */
+export function nextBill(known: string | undefined, today: string, purchases: number, monthlyAt: CardPlans['monthlyAt'], charged = false): NextBill {
   const c = card(), day = today.slice(0, 10);
   const month = addMonths(latestStatement(known, today), 1);
-  const installments = monthlyAt(month), fee = c?.yearlyFee && c.yearlyFee.month === +month.slice(5) ? c.yearlyFee.amount : 0;
+  const installments = monthlyAt(month), fee = !charged && c?.yearlyFee && c.yearlyFee.month === +month.slice(5) ? c.yearlyFee.amount : 0;
   return { month, closes: closesOn(month), due: dueOn(month), amount: r2(purchases + installments + fee), purchases, installments, fee, closed: closesOn(month) < day };
 }
 

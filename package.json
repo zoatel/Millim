@@ -12,7 +12,7 @@
   "cloudflare": {
     "bindings": {
       "SETUP_PASSWORD": {
-        "description": "Choose a password for your Millim, at least 10 characters. You'll enter it once, when you first open the app."
+        "description": "Choose a password of at least 10 characters. You'll sign in to your Millim with it, so save it in your password manager."
       }
     }
   },
