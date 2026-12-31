@@ -39,11 +39,11 @@ try {
   r = await call('GET', 'summary', undefined, token.replace(/.$/, c => (c === '0' ? '1' : '0'))); ok('a nearly right token is refused', r.status === 401, r);
   for (const p of ['config', 'settings', 'summary', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'entries', 'household/deposits', 'close/inputs']) { r = await call('GET', p); ok(`empty: ${p}`, r.status === 200, r); }
   r = await call('POST', 'prices/refresh', {}); ok('empty: prices', r.status === 200, r);
-  r = await call('POST', 'sms', { text: debitSms('40.00', '1111', 'TEST CAFE', day, '960.00'), receivedAt: `${day}T08:30:00` }); ok('a message before setup is kept, and says the card is missing', r.j.ok && /1111/.test(r.j.title ?? ''), r.j);
+  r = await call('POST', 'sms', { text: debitSms('40.00', '1111', 'TEST CAFE', day, '960.00'), receivedAt: `${day}T00:01:00` }); ok('a message before setup is kept, and says the card is missing', r.j.ok && /1111/.test(r.j.title ?? ''), r.j);
   r = await call('GET', 'settings'); ok('settings lists the missing card', r.j.unknownCards?.[0]?.last4 === '1111', r.j.unknownCards);
   r = await call('POST', 'config', { accounts: [{ id: 'current', numbers: ['1111', '2222'] }] }); ok('setup with only a debit card', r.status === 200 && r.j.accounts[0].numbers.length === 2, r);
   r = await call('GET', 'summary'); ok('that first message now counts', r.j.spent === 40 && r.j.hasCard === false && r.j.accounts.current.balance === 960, r.j);
-  r = await call('POST', 'sms', { text: debitSms('60.00', '1111', 'Talabat', day, '900.00'), receivedAt: `${day}T09:30:00` }); ok('the next message: no empty comparison', /60.00/.test(r.j.title) && !/usual/.test(r.j.body), r.j);
+  r = await call('POST', 'sms', { text: debitSms('60.00', '1111', 'Talabat', day, '900.00'), receivedAt: `${day}T00:02:00` }); ok('the next message: no empty comparison', /60.00/.test(r.j.title) && !/usual/.test(r.j.body), r.j);
   r = await call('GET', 'weekly'); ok('weekly: no empty comparison', /^This week: 100 EGP$/.test(r.j.title) && !/ of 0/.test(r.j.body), r.j);
   r = await call('POST', 'sms', { text: 'Millim test EGP' }); const seen = (await call('GET', 'settings')).j; ok('the test message is noticed', r.j.title === 'Millim is connected ✓' && !!seen.lastTest, seen.lastTest);
   // the ready-made shortcut: a private link that delivers messages and opens nothing else

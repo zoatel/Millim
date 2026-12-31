@@ -52,7 +52,7 @@ interface Chain { name: string; category: Category; own: boolean }
 interface Spelling { chain: Chain; how: '' | '^' | '='; words: string[] }
 
 /** A name as words, the same however it's typed: "H&M" and "h & m", "Domino's" and "DOMINOS", "B.TECH" and "B TECH", "BIM10" and "BIM 10". */
-export const wordsOf = (s: string) => s.normalize('NFD').replace(/\p{M}|['’`´]/gu, '').toUpperCase().replace(/&/g, ' AND ').replace(/(?<=\p{L})\+/gu, ' PLUS').match(/\p{L}+|\d+/gu) ?? [];
+export const wordsOf = (s: string): string[] => s.normalize('NFD').replace(/\p{M}|['’`´]/gu, '').toUpperCase().replace(/&/g, ' AND ').replace(/(?<=\p{L})\+/gu, ' PLUS').match(/\p{L}+|\d+/gu) ?? [];
 /** An Arabic word by its sound: articles, double letters and the choice of vowels don't matter ("El Ezaby", "Elezabi"). */
 const soundOf = (w: string) => (/^(?:[EAIU]L|WA?|WE|W[EA]L|AND)$/.test(w) ? '' : w.replace(/^[EA]L(?=\p{L}{4})/u, '').replace(/H$/, '')
   .replace(/PH/g, 'F').replace(/[SC]H/g, 'X').replace(/([KGTD])H/g, '$1').replace(/[QC]/g, 'K').replace(/J/g, 'G').replace(/V/g, 'F')

@@ -5,6 +5,7 @@ import { applyGroups, applyOverrides, applyPeople, applyPlaces, undoFixes, undoG
 import { applyCashDeposits, isShared, settleHousehold, type HouseholdResult, type HouseholdOptions } from './household.ts';
 import { markReimbursements } from './merge.ts';
 import { netPeople, undoNetting } from './netting.ts';
+import { applySalary } from './salary.ts';
 
 export interface FinalizeStats { overrides: number; household: HouseholdResult; paybacks: number; netted: number; oneOffs: number }
 
@@ -19,6 +20,7 @@ function fixMade(entries: Entry[], before: Set<Entry>, rules: Rules, fixed: Map<
 export function finalize(entries: Entry[], rules: Rules, policy: Policy = POLICY, household: Partial<HouseholdOptions> = {}): FinalizeStats {
   applyPeople(entries, rules);                             // people rules: family, wallets, trusted friends (their transfers = paybacks)
   applyPlaces(entries, rules);                             // your names (and categories) for places
+  applySalary(entries, rules);                             // deposits you said are your salary
   const shared = new Set(entries.filter(e => isShared(e, household.account)));
   const fixed = applyOverrides(entries, rules);            // your explicit labels win
   const mine = new Set<Entry>();                           // shared shopping by the rule, but you said it's something of yours
@@ -62,6 +64,7 @@ export function reapply(entries: Entry[], rules: Rules): Entry[] {
   undoFixes(entries, rules);
   applyPeople(entries, rules);
   applyPlaces(entries, rules);
+  applySalary(entries, rules);
   const fixed = applyOverrides(entries, rules), inGroups: InGroups = new Set(), before = new Set(entries);
   applyGroups(entries, rules, inGroups);
   netPeople(entries, oneOffs);

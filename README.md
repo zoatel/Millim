@@ -18,6 +18,7 @@ behind it and no shared server: your data is in your account, and this project n
 - **Every purchase, as it happens.** A notification says what you spent and how the month is going.
 - **Your history from day one.** Add your CIB statements and Millim checks every line against the bank's own totals.
 - **The charges the bank doesn't text you about:** fees, interest, your salary, the card bill.
+- **Shops sorted for you.** Each one gets its category, and its branches and spellings become one place.
 - **Fair numbers.** What friends pay back isn't income, and moving money between your accounts isn't spending.
 - **Your credit card:** what to pay and by when, the next bill so far, and your installments.
 - Also: budgets, subscriptions, shares on the Egyptian Exchange, and a widget for the Home Screen and the Lock Screen.
@@ -46,8 +47,8 @@ A computer makes the first two steps easier.
 ### 2. Add your statements
 
 Enter your password and choose your statement PDFs, all at once. Millim fills in your accounts from them. You check that
-they're right, say what's in the account today, and tap what the places you pay most are. No statements? You can start
-without them and add them later.
+they're right, say what's in the account today, and tap which deposit is your salary. Then Millim sorts your shops by
+itself, and asks only about the few it can't tell. No statements? You can start without them and add them later.
 
 ### 3. Connect your iPhone
 
@@ -136,6 +137,10 @@ Download a copy first if you want to keep your history. Then delete:
 ## For developers
 
 A Cloudflare Worker with a D1 database, and a small Preact web app. The accounting is plain TypeScript, with no AI in it.
+
+AI does one thing: it sorts shops, with Cloudflare Workers AI in your own account, inside the free plan. Two models are asked, and
+only an answer they agree on, or one that's certain, is used. They get the names of shops, never amounts, dates or people. You can turn it off
+in **Settings → Sort new places** (`src/categorize/ai.ts` has the rules).
 
 | Folder | What's in it |
 |---|---|

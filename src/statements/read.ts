@@ -7,6 +7,7 @@
 import { checkPeriod, parseCibDebitStatement, type DebitPeriod, type DebitTxn } from './cibDebit.ts';
 import { checkCredit, readCredit, type CreditStatement } from './cibCredit.ts';
 import { dayAfter, plainText, r2 } from './text.ts';
+import { payChoices, type PayChoice } from '../ledger/salary.ts';
 
 export interface StatementFile {
   name: string;
@@ -26,7 +27,7 @@ export interface Found {
   creditLimit?: number;
   dueDay?: number;
   closesOn?: { day: number; sure: boolean };   // the day the card's statement closes; not sure when the lines leave room
-  salary?: { amount: number; months: number };
+  pay: PayChoice[];                 // what your salary could be, the likeliest first
 }
 export interface Combined {
   debit: Record<string, DebitTxn[]>;           // whole calendar months only
@@ -166,7 +167,7 @@ export function combineStatements(files: StatementFile[], mine: { current?: stri
   return { debit, credit, notes: uniq(notes), used: uniq([...accountParts, ...cardParts].map(p => p.file)),
     found: { accountNumbers: uniq([...uniq(txns.map(t => t.card).filter((c): c is string => !!c)).reverse(), ...accountParts.flatMap(p => (p.key ? [p.key.slice(-4)] : []))]),
       cardNumbers: uniq(credit.map(s => s.card).filter((c): c is string => !!c)).reverse(),
-      creditLimit: credit.at(-1)?.limit, dueDay: usualDay(credit.map(s => s.dueDate)), closesOn: closingDay(credit), salary: findSalary(debit) } };
+      creditLimit: credit.at(-1)?.limit, dueDay: usualDay(credit.map(s => s.dueDate)), closesOn: closingDay(credit), pay: payChoices(debit) } };
 }
 
 /** One account and one card are followed. With several, the one you set up, or else the one with the latest statement (then the busiest). */
@@ -208,17 +209,4 @@ export function closingDay(credit: CreditStatement[]): Found['closesOn'] {
   if (!from && before === 32) return undefined;
   if (from >= before) return undefined;                 // the lines contradict one closing day
   return { day: from || before - 1, sure: before - from === 1 };
-}
-
-/** What you're paid: the salary lines, or a similar deposit once a month. Only a suggestion: you confirm it. */
-export function findSalary(debit: Record<string, DebitTxn[]>): Found['salary'] {
-  const months = Object.keys(debit).sort(), recent = months.slice(-4);
-  const paid = months.map(m => debit[m].filter(t => t.kind === 'salary')).filter(l => l.length);
-  if (paid.length) return { amount: r2(paid.at(-1)![0].amount), months: paid.length };
-  if (recent.length < 3) return undefined;
-  // no line says "salary": the biggest deposit that isn't from a person or cash, if it comes every month and is about the same
-  const tops = recent.map(m => debit[m].filter(t => t.amount >= 1000 && ['other_in', 'unknown'].includes(t.kind)).sort((a, b) => b.amount - a.amount)[0]).filter(Boolean);
-  if (tops.length < 3) return undefined;
-  const amounts = tops.map(t => t.amount), last = amounts.at(-1)!;
-  return amounts.filter(a => Math.abs(a - last) <= last * 0.15).length >= 3 ? { amount: r2(last), months: tops.length } : undefined;
 }

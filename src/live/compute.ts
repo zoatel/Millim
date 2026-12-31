@@ -32,7 +32,7 @@ export interface LiveState {
   closing?: Record<string, { value: number; at: string; start?: number }>;
   feesLater?: string[];                 // foreign charges on the last statement whose fee comes on the next one (their message ids)
   startedAt?: string;                   // when messages started, for an install whose history came from statements
-  policy?: Partial<Pick<Policy, 'salary' | 'oneOffThreshold'>>; // your settings (Settings screen); defaults in policy.ts
+  policy?: Partial<Pick<Policy, 'salary' | 'salaryParts' | 'oneOffThreshold'>>; // your settings (Settings screen); defaults in policy.ts
 }
 
 export interface WindowSms extends Sms { consumed: boolean }

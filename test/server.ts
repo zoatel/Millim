@@ -54,8 +54,9 @@ export interface Server {
 /**
  * `root`: which copy of the code to run (default: this one). `file`: a database export (wrangler d1 export) to start from.
  * Signing in: the token is 'bench'; `password` also sets SETUP_PASSWORD. `net`: what the Worker's own requests get (default: no connection).
+ * `ai`: the AI that sorts places (default: none).
  */
-export async function startServer(o: { root?: string; file?: string; password?: string; net?: typeof fetch } = {}): Promise<Server> {
+export async function startServer(o: { root?: string; file?: string; password?: string; net?: typeof fetch; ai?: { run(model: string, input: object): Promise<unknown> } } = {}): Promise<Server> {
   const root = resolve(o.root ?? join(import.meta.dirname, '..')), db = new DatabaseSync(':memory:'), pub = join(root, 'public');
   if (o.file) db.exec(readFileSync(o.file, 'utf8'));
   else for (const f of readdirSync(join(root, 'migrations')).sort()) db.exec(readFileSync(join(root, 'migrations', f), 'utf8'));
@@ -78,7 +79,7 @@ export async function startServer(o: { root?: string; file?: string; password?: 
     if (!f.startsWith(pub + sep) || f.endsWith('_headers') || !existsSync(f) || !statSync(f).isFile()) return new Response('Not found', { status: 404 });
     return new Response(readFileSync(f), { headers: { 'content-type': TYPES[f.split('.').at(-1)!] ?? 'application/octet-stream', 'cache-control': 'no-store', ...extra } });
   } };
-  const env = { DB, ASSETS, API_TOKEN: 'bench', ...(o.password ? { SETUP_PASSWORD: o.password } : {}) };
+  const env = { DB, ASSETS, API_TOKEN: 'bench', ...(o.ai ? { AI: o.ai } : {}), ...(o.password ? { SETUP_PASSWORD: o.password } : {}) };
   const worker = (await import(pathToFileURL(join(root, 'worker/index.ts')).href)).default as { fetch(r: Request, e: unknown): Promise<Response>; scheduled(e: unknown, v: unknown, c: unknown): Promise<void> };
   const inside = async <T,>(f: () => Promise<T>): Promise<T> => { const real = globalThis.fetch; globalThis.fetch = o.net ?? (async () => { throw new TypeError('fetch failed: no network here'); }); try { return await f(); } finally { globalThis.fetch = real; } };
   const serve = (r: Request) => (new URL(r.url).pathname.match(/^\/(api\/|widget\.js$)/) ? inside(() => worker.fetch(r, env)) : ASSETS.fetch(r));

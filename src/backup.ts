@@ -10,7 +10,7 @@ export type Part = (typeof PARTS)[number];
  * Never in the file, and never taken from one: how devices and the phone sign in, and what is worked out again anyway.
  * A file could come from anywhere, so restoring one must not be able to add a way in.
  */
-export const PRIVATE_KEYS = ['auth', 'phone', 'deployHook', 'lastTest', 'lastCopy'];
+export const PRIVATE_KEYS = ['auth', 'phone', 'deployHook', 'lastTest', 'lastCopy', 'sorted'];
 export const PRIVATE_PREFIXES = ['pair:', 'try:', 'cache:', 'count:', 'restore:'];
 export const isPrivateKey = (k: string) => PRIVATE_KEYS.includes(k) || PRIVATE_PREFIXES.some(p => k.startsWith(p));
 
@@ -38,7 +38,7 @@ const names: Shape = x => text(x) || fits(x, [text]), owed: Shape = [{ date: day
 const STATE: Shape = {
   coverage: { '*': day }, anchors: [{ account: text, at: day, value: amount }], creditPlans: [{ merchant: text, total: amount, monthly: amount, months: length, billed: length, remaining: amount, 'first?': month }],
   carry: { open: owed, plans: [{ merchant: text, monthly: amount, months: length, billed: length, remaining: amount }], 'prepaid?': owed, 'cash?': { '*': [{ date: day, merchant: text, paid: amount }] } },
-  'lastStatement?': { month, amount, minimumDue: amount, due: day, at: day }, 'incomplete?': [month], 'closing?': { '*': { value: amount, at: day } }, 'startedAt?': day, 'policy?': { 'salary?': amount, 'oneOffThreshold?': amount },
+  'lastStatement?': { month, amount, minimumDue: amount, due: day, at: day }, 'incomplete?': [month], 'closing?': { '*': { value: amount, at: day } }, 'startedAt?': day, 'policy?': { 'salary?': amount, 'salaryParts?': [amount], 'oneOffThreshold?': amount },
   rules: {
     people: [{ label: text, as: text, match: names, 'tags?': [text], 'category?': text }],
     overrides: [{ date: day, amount, 'time?': text, 'label?': text, 'category?': text, 'type?': x => ['expense', 'income', 'transfer'].includes(x), 'oneOff?': yes }],
@@ -47,7 +47,7 @@ const STATE: Shape = {
     'groups?': [{ id: text, name: text, spending: yes, 'category?': text, entries: [{ date: day, amount, 'time?': text }] }],
     'householdCash?': [{ id: text, date: day, amount, 'items?': [{ date: day, merchant: text }], 'deposit?': { date: day, amount, 'time?': text } }],
     'installments?': [{ id: text, merchant: text, total: amount, months: length, monthly: amount, first: month, 'purchase?': { date: day, amount, 'time?': text }, 'category?': text, 'replaces?': text, 'paidOff?': day }],
-    'apart?': [text],
+    'apart?': [text], 'salaryFrom?': { name: text, 'least?': amount },
   },
 };
 const VALUES: Record<string, Shape> = {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutPage, toItems } from '../src/statements/pdfLayout.ts';
 import { pdf } from './fakePdf.ts';
-import { closingDay, combineStatements, findSalary, readStatement } from '../src/statements/read.ts';
+import { closingDay, combineStatements, readStatement } from '../src/statements/read.ts';
 import { parseCibDebitStatement, plainDescription } from '../src/statements/cibDebit.ts';
 import { debitStatementEntries } from '../src/statements/toEntries.ts';
 import { freeze, incompleteMonths, plansFromStatements } from '../src/close/freeze.ts';
@@ -111,17 +111,9 @@ test('the setup fills itself in: digits, limit, due and closing day, salary', ()
   const c = combineStatements([
     readStatement('d', text(debitPages('2026-01-01', '2026-01-31', 100, jan)) + '\n' + text(debitPages('2026-02-01', '2026-02-28', 9010, feb))),
     readStatement('c', text(creditPages('2026-02', 0, card1)) + '\n' + text(creditPages('2026-03', 150, card2)))]);
-  assert.deepEqual(c.found, { accountNumbers: ['1111', '2222'], cardNumbers: ['3333'], creditLimit: 50000, dueDay: 5, closesOn: { day: 13, sure: true }, salary: { amount: 9500, months: 2 } });
+  assert.deepEqual(c.found, { accountNumbers: ['1111', '2222'], cardNumbers: ['3333'], creditLimit: 50000, dueDay: 5, closesOn: { day: 13, sure: true }, pay: [{ label: 'Salary', said: true, parts: [9500], months: 2, last: '2026-02-25', changes: false }] });
   assert.equal(closingDay([{ ...c.credit[0], txns: [] }]), undefined);
   assert.equal(closingDay(c.credit.slice(0, 1))!.sure, true);
-});
-
-test('a salary no line names: only a steady monthly deposit is suggested', () => {
-  const ach = (m: string, amount: number) => parseCibDebitStatement(text(debitPages(`${m}-01`, monthEnd(m), 0, [{ date: `${m}-27`, amount, text: ['Inward ACH FT26027AAAA\\BNK', 'Funds B/O 12345 SOME COMPANY'] }]))).txns;
-  const of = (amounts: number[]) => findSalary(Object.fromEntries(amounts.map((a, i) => [`2026-0${i + 1}`, ach(`2026-0${i + 1}`, a)])));
-  assert.deepEqual(of([12000, 12000, 12600]), { amount: 12600, months: 3 });
-  assert.equal(of([12000, 3000, 45000]), undefined);
-  assert.equal(of([12000, 12000]), undefined);
 });
 
 test('cards: overpaid balances, a replaced card, and a second card left out', () => {

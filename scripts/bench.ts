@@ -10,11 +10,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setClock, startServer } from '../test/server.ts';
+import { realAi } from './realAi.ts';
 
 const [what, arg, ...rest] = process.argv.slice(2), opt = (k: string) => { const i = rest.indexOf(`--${k}`); return i < 0 ? undefined : rest[i + 1]; };
 if (!what || !arg) { console.log(readFileSync(import.meta.filename, 'utf8').split('\n').filter(l => l.startsWith('//')).join('\n')); process.exit(1); }
 const now = opt('now'); if (now) setClock(now);
-const s = await startServer({ root: opt('root'), file: opt('db'), password: 'a-test-password' });
+// --ai: sorting places asks the real AI, in the account wrangler is signed in to (it uses the day's free allowance)
+const s = await startServer({ root: opt('root'), file: opt('db'), password: 'a-test-password', ai: rest.includes('--ai') ? await realAi(true) : undefined });
 
 if (what === 'serve') {
   createServer(async (q, a) => {

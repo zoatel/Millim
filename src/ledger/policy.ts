@@ -12,6 +12,8 @@ export const POLICY = {
   installments: 'full' as 'full' | 'monthly',
   /** Fixed monthly salary, set in Settings (state.policy). It arrives with no SMS, so it's recognised from the jump in balance. 0 = not set yet. */
   salary: 0,
+  /** The same when it's paid in parts, each on a day of its own. Empty: one amount. */
+  salaryParts: [] as number[],
   /** A single expense at least this big is a one-off (phone, customs…) and kept out of the typical month. */
   oneOffThreshold: 10000,
 };

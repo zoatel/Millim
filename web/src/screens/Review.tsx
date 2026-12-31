@@ -6,7 +6,7 @@ import { about, canBeAll, choicesFor, clock, isAll, refresh, saveChange, sayWith
 import { accountShort, cairoToday, dayLabel } from '../format.ts';
 import { Check, ChevronRight, HeartHandshake, Store, UserRound } from 'lucide-preact';
 import { Amount, Avatar, CatField, Empty, ErrorLine, SkeletonRows, Tile, useApi } from '../ui.tsx';
-import { toName } from '../namePlaces.tsx';
+import { toName, toNameWords } from '../namePlaces.tsx';
 import { suggestCategory } from '../../../src/categorize/suggest.ts';
 
 /** What a transfer to this person counts as. */
@@ -22,7 +22,7 @@ const key = (e: Entry) => `${e.date}|${e.amount}|${e.smsId ?? e.id}`;
 
 export function Review({ onDone }: { onDone: () => void }) {
   const { data, error, loading, reload } = useApi<{ entries: Entry[] }>('review');
-  const ppl = useApi<People>('people'), places = useApi<PlaceList>('places'), todo = toName(places.data ?? undefined).places;
+  const ppl = useApi<People>('people'), places = useApi<PlaceList>('places'), todo = toName(places.data ?? undefined);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [done, setDone] = useState<string[]>([]); // the next one shows at once, before the list has been read again
   const items = (data?.entries ?? []).filter(e => !done.includes(key(e))), left = items.filter(e => !skipped.includes(key(e)));
@@ -43,7 +43,7 @@ export function Review({ onDone }: { onDone: () => void }) {
       {data && !items.length && <section class="card"><Empty icon={<Check size={26} aria-hidden="true" />} hue={152} title="All caught up">When Millim isn't sure what a payment was, it asks you here.</Empty></section>}
       {e && <article class="card review-card" key={key(e)}><ReviewItem entry={e} people={ppl.data?.people ?? (ppl.error ? [] : undefined)} onSaved={undo => next(e, undo)} /></article>}
       {/* older payments aren't asked about one by one: their places are */}
-      {data && todo > (e && !e.counterparty && e.category === 'Uncategorized' ? 1 : 0) && <a class="card notice" href="#/places/name"><span class="dot warn" /><span class="grow">{todo} {todo === 1 ? 'place needs' : 'places need'} a category</span><ChevronRight size={18} aria-hidden="true" /></a>}
+      {data && todo.fresh + todo.places > (e && !e.counterparty && e.category === 'Uncategorized' ? 1 : 0) && <a class="card notice" href="#/places/name"><span class="dot warn" /><span class="grow">{toNameWords(todo)}</span><ChevronRight size={18} aria-hidden="true" /></a>}
     </div>
   );
 }

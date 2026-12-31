@@ -1,6 +1,7 @@
 /**
  * A category guessed from a word in a place's name ("... Pharmacy" → Health), in English, Arabic and Arabic written in
- * Latin letters. Only ever offered to the person, never applied by itself: a word can mislead. Chains that are certain are
+ * Latin letters. Offered to the person, or one of three votes when Millim sorts
+ * places (ai.ts): a word alone can mislead. Chains that are certain are
  * in merchants.ts, which also uses these words to tell a chain from another kind of place with its name ("Orange Pharmacy").
  */
 import type { Category } from './merchants.ts';
@@ -10,7 +11,8 @@ const KINDS: [Category | undefined, RegExp][] = [
   ['Education', /\bschool|academ|universit|\bcolleges?\b|\bfaculty|\binstitute|kinder ?garten|nurser(?:y|ies)|\bmadrasa|مدرسة|مدارس|جامعة|أكاديمية|اكاديمية|كلية|معهد|حضانة/i],
   ['Travel', /\bhotels?\b|\bhostel|\bresorts?\b|travel|\btours?\b|\btourism|air ?lines?\b|\bairways\b|فندق|سياحة|للطيران/i],
   ['Beauty & Care', /\bsalons?\b|barber|coiffeur|hair ?(?:dress|styl|cut)|كوافير|حلاق|صالون/i],
-  [undefined, /\bbanks?\b|\batm\b|laundry|dry ?clean|real estate|\bequipments?\b|بنك|مغسلة|عقارات/i],   // no category fits these
+  ['Clothing', /laundr|dry ?clean|مغسلة|تنظيف جاف/i],
+  [undefined, /\bbanks?\b|\batm\b|real estate|\bequipments?\b|بنك|عقارات/i],   // no category fits these
 ];
 
 // the first line that fits wins: what can't be anything else comes first ("Coffee Machine Clinic", "Books Juice Bookstore")

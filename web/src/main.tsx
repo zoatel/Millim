@@ -16,6 +16,7 @@ import { Budgets } from './screens/Budgets.tsx';
 import { Subscriptions } from './screens/Subscriptions.tsx';
 import { Investments } from './screens/Investments.tsx';
 import { Statements } from './screens/Statements.tsx';
+import { sortQuietly } from './sorting.ts';
 import { NameScreen, Places } from './screens/Places.tsx';
 import { Settings } from './screens/Settings.tsx';
 import { applyPrefs } from './prefs.ts';
@@ -78,7 +79,7 @@ function App() {
   const summary = useApi<Summary>('summary'), reviewCount = summary.data?.review ?? null, refreshCount = summary.reload;
   // what the other tabs need, fetched quietly once the first screen is up, so they open at once
   useEffect(() => {
-    const t = setTimeout(async () => { await allLoaded(); for (const x of [`entries?month=${cairoToday().slice(0, 7)}`, 'history', 'groups', 'review', 'budgets']) await api(x).catch(() => {}); }, 400);
+    const t = setTimeout(async () => { await allLoaded(); for (const x of [`entries?month=${cairoToday().slice(0, 7)}`, 'history', 'groups', 'review', 'budgets']) await api(x).catch(() => {}); sortQuietly(); }, 400);
     return () => clearTimeout(t);
   }, []);
   useEffect(sayAfterReload, []);
@@ -91,7 +92,7 @@ function App() {
   const screen = base === '/activity' ? <Activity key={`${k} ${month}`} month={arg} only={only && decodeURIComponent(only)} />
     : base === '/review' ? <Review onDone={refreshCount} />
     : base === '/people' ? <People onChange={refreshCount} />
-    : base === '/places' ? arg === 'name' ? <NameScreen key={k} /> : <Places onChange={refreshCount} />
+    : base === '/places' ? arg === 'name' || arg === 'same' ? <NameScreen key={k} find={arg === 'same'} /> : <Places onChange={refreshCount} />
     : base === '/settings' ? <Settings key={k} start={arg} onChange={refreshCount} />
     : base === '/history' ? <History go={go} />
     : base === '/budgets' ? <Budgets onChange={refreshCount} />
@@ -209,7 +210,7 @@ function usePhoneGestures() {
       Promise.all([allLoaded(), new Promise(r => setTimeout(r, 500))]).then(() => { p?.classList.remove('busy'); set(0); });
     };
     let hiddenAt = 0;
-    const vis = () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 60_000) refreshAll(); };
+    const vis = () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 60_000) { refreshAll(); setTimeout(sortQuietly, 1500); } };
     const passive = { passive: true };
     addEventListener('touchstart', down, passive); addEventListener('touchmove', drag, passive); addEventListener('touchend', up); addEventListener('touchcancel', stop);
     document.addEventListener('visibilitychange', vis); addEventListener('online', refreshAll);

@@ -40,7 +40,8 @@ export const onLoaded = (f: (path: string) => void) => { listeners.add(f); retur
 /** Once everything being loaded now has arrived (or failed). */
 export const allLoaded = () => Promise.allSettled([...coming.values()]);
 
-export function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export function api<T>(path: string, init: { method?: string; body?: unknown; asks?: boolean } = {}): Promise<T> {   // asks: a question with a body, that changes nothing
+  if (init.asks) return request<T>(path, init);
   if (init.body || (init.method && init.method !== 'GET')) return request<T>(path, init).then(d => { outdated(); return d; }, e => {
     // something else was saved first, or nobody knows whether this was: what's on the screen is old either way
     if (e.status === 409 || e.late) dispatchEvent(new Event('millim:refresh'));
@@ -97,11 +98,11 @@ export interface Entry {
 /** Transactions grouped for one reason; always kept out of the month's spending. */
 export interface EntryGroup { id: string; name: string; spending: boolean; category?: string; entries: { date: string; time?: string; amount: number }[] }
 export interface MonthGroup { id: string; name: string; amount: number; count: number; spending: boolean }
-export interface PlaceRule { label: string; match: string[]; category?: string; patterns?: string[]; exact?: boolean; amount?: number }
+export interface PlaceRule { label: string; match: string[]; category?: string; patterns?: string[]; exact?: boolean; amount?: number; by?: 'ai'; maybe?: string[] }
 export interface Place { name: string; category: string; count: number; spent: number; last: string; names: string[]; raw: string[]; rule: PlaceRule | null }
 /** Places that may be one place: Millim asks. */
 export interface SamePlace { key: string; label: string; places: string[]; pattern: string }
-export interface PlaceList { places: Place[]; same: SamePlace[] }
+export interface PlaceList { places: Place[]; same: SamePlace[]; apart?: string[] }
 export interface Category { name: string; amount: number; usual: number; budget: number | null }
 export interface Summary {
   updatedAt: string; month: string; monthName: string; day: number; daysInMonth: number;

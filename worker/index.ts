@@ -17,6 +17,9 @@
  *   GET  /api/places                                      ← every place you paid, with its names and your rule
  *   POST /api/places    { label, names? | add?, category?, previousLabel? } · DELETE ?label=…   ← your name for a place, everywhere
  *   POST /api/places    { places: [the same, …] } · POST /api/places/apart { key }   ← several at once · two places that aren't the same
+ *   POST /api/places/ask    { texts }                     ← what kind of places these are, says the AI { answers, off? } (saves nothing)
+ *   POST /api/places/same   { places: [{ name, category, fixed? }] }   ← which of these are one place { joins, off? } (saves nothing)
+ *   POST /api/places/sorted { items }                     ← keep those answers, as rules marked `by: 'ai'`; yours stay as they are
  *   GET  /api/budgets   · POST /api/budgets { category | "total", amount | null }   ← monthly limits
  *   GET  /api/weekly                                      ← the Sunday summary (for a scheduled Shortcut)
  *   GET  /api/subscriptions                               ← recurring charges (found + added by you), with fees
@@ -37,7 +40,7 @@
  *   POST /api/restore   { id, part, n, rows }             ← one piece of a copy, set aside · POST /api/restore/commit { id, counts }   ← swap it in
  *   GET  /api/update    · POST /api/update { hook? }       ← can it update itself { ready } · have Cloudflare deploy the newest version (scripts/deploy.mjs)
  *   GET  /api/config · POST /api/config { bank?, timeZone?, accounts? }   ← your bank, time zone and accounts (Settings → Accounts)
- *   GET  /api/settings · POST /api/settings { salary?, oneOffThreshold? }    ← your money rules + the app's status
+ *   GET  /api/settings · POST /api/settings { salary?, salaryParts?, salaryFrom?, oneOffThreshold? }    ← your money rules + the app's status
  *   POST /api/pair · GET /api/pair                        ← a one-time code to sign in another device { code, until } · is it still unused { open }
  *   GET  /api/health                                      (no auth)
  *
@@ -54,7 +57,7 @@ import { parseCib, splitSms } from '../src/parser/cib.ts';
 import { computeLive, missingDays, windowStart, type LiveState, type LiveResult, type WindowSms } from '../src/live/compute.ts';
 import { valuePositions, type Holding, type Price } from '../src/assets/holdings.ts';
 import type { Entry } from '../src/ledger/build.ts';
-import { applyPlaces, bareName, norm, normExact, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
+import { applyPlaces, bareName, nameLetters, norm, normExact, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
 import { computeStats, STATS_VERSION, type Stats } from '../src/live/stats.ts';
 import { type Cadence, detectSubscriptions, nextCharge, trackCharges } from '../src/ledger/subscriptions.ts';
 import { reapply } from '../src/ledger/finalize.ts';
@@ -62,6 +65,7 @@ import { applyCashDeposits, type CashPayback } from '../src/ledger/household.ts'
 import { applySpread, monthsBetween, statementOf, type ManualPlan } from '../src/ledger/installments.ts';
 import { categorize, CATEGORIES, withoutCodes } from '../src/categorize/merchants.ts';
 import { suggestCategory } from '../src/categorize/suggest.ts';
+import { AI_CATEGORIES, answerText, AT_ONCE, COMPARED, decide, joinedItems, joinQuestion, joins, MODELS, readJoined, readSorted, sent, sortedItems, sortQuestion, textOf, toSort, withSorted, type Item, type Join, type Joinable, type PlaceSeen, type Sorted } from '../src/categorize/ai.ts';
 import { samePlaces } from '../src/ledger/similar.ts';
 import { fxOf } from '../src/ledger/fees.ts';
 import type { ParsedSms } from '../src/parser/types.ts';
@@ -70,6 +74,7 @@ import { FORMAT, isState, isTimeZone, isWhole, PARTS, PRIVATE_KEYS, PRIVATE_PREF
 import { DEPLOY_HOOK } from '../src/version.ts';
 import { isSetUp, accountById, config, cur, hasCard, household, idOf, owedBy, useConfig, type AppConfig } from '../src/config.ts';
 import { POLICY } from '../src/ledger/policy.ts';
+import type { PayFrom } from '../src/ledger/salary.ts';
 
 export interface Env {
   DB: D1Database; ASSETS: Fetcher;
@@ -77,6 +82,8 @@ export interface Env {
   API_TOKEN?: string;
   /** An install made with the Deploy button: the password chosen there. It creates the tokens (src: auth, below). */
   SETUP_PASSWORD?: string;
+  /** Cloudflare Workers AI, in this account: it sorts places (src/categorize/ai.ts). Without it, everything else works. */
+  AI?: { run(model: string, input: object): Promise<unknown> };
   /** This request's copy of the setup. Requests share the module's one (src/config.ts) and take turns at every wait. */
   setup?: AppConfig | null;
 }
@@ -293,7 +300,7 @@ async function save(from: Start, values: { state?: LiveState; config?: AppConfig
 }
 
 // Bump when a kept shape changes, or when Millim learns new places: a deploy then never shows an old answer.
-const CACHE_VERSION = 13;
+const CACHE_VERSION = 14;
 /**
  * A worked-out answer, kept as text until something it depends on changes (its key holds the count it was made at).
  * If something changed while it was being worked out, it's given but not kept.
@@ -567,7 +574,62 @@ async function places(from: Start) {
   const nameOf = (said: Tally['said']) => { const [n] = [...said].sort((a, b) => b[1] - a[1])[0]; return new Set(said.map(x => normExact(x[0]))).size > 1 ? withoutCodes(n) : n; };
   const list = [...groups.values()].map(g => ({ ...g, name: nameOf(g.said) })).sort((a, b) => b.count - a.count || b.last.localeCompare(a.last))
     .map(g => ({ name: g.name, category: g.category, count: g.count, spent: r2(g.spent), last: g.last.slice(0, 10), names: g.names, raw: g.raw, rule: rules.get(g.name) ?? null }));
-  return { updatedAt: cairo(), places: list, same: samePlaces(list, from.state.rules.apart) };
+  return { updatedAt: cairo(), places: list, same: samePlaces(list, from.state.rules.apart), apart: from.state.rules.apart ?? [] };
+}
+
+// ---------- sorting places by itself (src/categorize/ai.ts decides; this only asks and saves) ----------
+
+/** Why there was no answer: the day's free allowance is used up, or the AI is away. Either way it's tried again later. */
+type Off = 'limit' | 'away';
+const useAi = (env: Env) => !!env.AI && config().sorting.ai;
+/** One question to both models, side by side. An answer that doesn't come within half a minute is left out. */
+async function askBoth(env: Env, question: (more: Record<string, unknown>) => object): Promise<{ said: (string | undefined)[]; off?: Off }> {
+  let limit = false;
+  const said = await Promise.all(MODELS.map(async m => {
+    let late: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const o = await Promise.race([env.AI!.run(m.id, question(m.more)), new Promise((_, no) => { late = setTimeout(() => no(new Error('too slow')), 30_000); })]);
+      return answerText(o) || undefined;
+    } catch (e) { const why = String((e as Error)?.message ?? e); console.error('AI', m.id, why.slice(0, 200)); if (/\b(?:4006|3036)\b|neurons|daily (?:free )?(?:allocation|limit)/i.test(why)) limit = true; } finally { clearTimeout(late); }
+  }));
+  return { said, ...(said.some(Boolean) ? {} : { off: limit ? 'limit' as const : 'away' as const }) };
+}
+/** What these places are. Without the AI (turned off, or an install that doesn't have it) the words in a name have to do. */
+async function askAbout(env: Env, texts: string[]): Promise<{ answers: (Sorted | null)[]; off?: Off }> {
+  if (!useAi(env)) return { answers: texts.map(t => { const category = suggestCategory(t); return category ? { category, maybe: [] } : null; }) };
+  const { said: [a, b], off } = await askBoth(env, more => sortQuestion(texts, more));
+  if (off) return { answers: texts.map(() => null), off };
+  const x = a ? readSorted(a, texts.length) : [], y = b ? readSorted(b, texts.length) : [];
+  return { answers: texts.map((t, i) => (x[i] || y[i] ? decide(t, x[i], y[i]) : null)) };
+}
+async function askSame(env: Env, places: Joinable[]): Promise<{ joins: Join[]; off?: Off }> {
+  if (!useAi(env) || places.length < 2) return { joins: [] };
+  const { said: [a, b], off } = await askBoth(env, more => joinQuestion(places, more));
+  return off ? { joins: [], off } : { joins: joins(places, a ? readJoined(a, places.length) : undefined, b ? readJoined(b, places.length) : undefined) };
+}
+/**
+ * New places since the last time, sorted without anyone asking: every hour, when something was saved since. The app does the
+ * same for a whole history at once, faster (web/src/sorting.ts).
+ */
+async function sortNew(env: Env): Promise<void> {
+  if (!useAi(env)) return;
+  let from = startFrom(env, await read(env, START));
+  if (!isSetUp() || await getKv(env, 'sorted', -1) === from.all) return;
+  const list = (JSON.parse(await kept(from, 'places', 'all', () => places(from))) as { places: PlaceSeen[] }).places, todo = list.filter(toSort).slice(0, AT_ONCE * 2);
+  if (todo.length) {
+    const answers = new Map<string, Sorted>(), parts = [todo.slice(0, AT_ONCE), todo.slice(AT_ONCE)].filter(p => p.length);
+    await Promise.all(parts.map(async part => (await askAbout(env, part.map(textOf))).answers.forEach((x, i) => { if (x) answers.set(part[i].name, x); })));
+    if (!answers.size) return;                                // the AI is away, or the day's allowance is used up: next hour again
+    let items = sortedItems(todo, answers);
+    const all: Item[] = [...items, ...list.filter(p => !toSort(p)).map(p => ({ label: p.name, names: p.names, category: p.category }))].slice(0, COMPARED), yours = new Set(list.filter(p => p.rule && !p.rule.by).map(p => p.name));
+    const same = await askSame(env, all.map((x, i) => ({ name: x.label, category: x.category ?? 'Uncategorized', fixed: i >= items.length && yours.has(x.label) })));
+    // only what a new place is part of: the others were compared before
+    items = joinedItems(items, all, same.joins.filter(j => j.places.some(i => i < items.length)));
+    for (let go = 1; ; go++) try { from = startFrom(env, await read(env, START)); await saveRules(from, { places: withSorted(from.state.rules.places ?? [], items) }); break; } catch (e) { if (e !== OUTDATED || go === 8) throw e; }
+    console.log('sorted', items.length, 'new places');
+    if (list.filter(toSort).length > todo.length) return;     // the rest in an hour
+  }
+  await put(env, 'sorted', todo.length ? from.all + 1 : from.all).run();
 }
 
 // ---------- share prices (TradingView's public scanner; 15-minute delayed) ----------
@@ -1144,7 +1206,8 @@ export default {
         const pr = { ...now.prices, ...(b.prices ?? {}) };
         const prices = { market: line(pr.market, 10).toUpperCase() || now.prices.market, hour: Math.round(n(pr.hour, 0, 23, now.prices.hour)),
           days: [...new Set((Array.isArray(pr.days) ? pr.days : now.prices.days).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))] };
-        const next: AppConfig = { ...now, bank, timeZone, currency, accounts, household: householdSetup, widget, fees, guess, prices };
+        const sorting = { ai: (b.sorting?.ai ?? now.sorting.ai) !== false };
+        const next: AppConfig = { ...now, bank, timeZone, currency, accounts, household: householdSetup, widget, fees, guess, prices, sorting };
         // the first setup: messages count from here. Statements can cover the days before; what they don't is named, not guessed
         const first = !isSetUp(now) && isSetUp(next) && !state.startedAt ? (await read<{ at: string | null }>(env, 'SELECT MIN(received_at) AS at FROM sms'))[0].at ?? cairo() : '';
         await save(from, { config: next, ...(first ? { state: { ...state, startedAt: first.slice(0, 16) } } : {}) }, true);
@@ -1159,7 +1222,7 @@ export default {
         ]);
         const latest = (acc: string) => state.anchors.filter(a => a.account === acc).sort((a, b) => a.at.localeCompare(b.at)).at(-1) ?? null;
         return json({
-          policy: { salary: POLICY.salary, oneOffThreshold: POLICY.oneOffThreshold, ...state.policy },
+          policy: { salary: POLICY.salary, oneOffThreshold: POLICY.oneOffThreshold, ...state.policy }, salaryFrom: state.rules.salaryFrom ?? null,
           defaults: { salary: POLICY.salary, oneOffThreshold: POLICY.oneOffThreshold },
           lastTest, lastCopy, unknownCards: cards.filter(c => c.card && !config().accounts.some(a => a.numbers.includes(c.card!))).map(c => ({ last4: c.card!, count: c.n })),
           lastSms: last[0]?.received_at ?? null, coverage: state.coverage,
@@ -1169,14 +1232,27 @@ export default {
       }
 
       if (route === 'POST /api/settings') {
-        const b = await body<{ salary?: number; oneOffThreshold?: number }>(), policy = { ...state.policy };
+        const b = await body<{ salary?: number; salaryParts?: number[]; salaryFrom?: PayFrom | null; oneOffThreshold?: number }>(), policy = { ...state.policy };
         for (const k of ['salary', 'oneOffThreshold'] as const) if (b[k] !== undefined) {
           const v = amountOf(b[k]);
           if (!(k === 'salary' ? v >= 0 : v > 0)) no(k === 'salary' ? 'The salary must be an amount, or 0 for none.' : 'The amount must be more than 0.');
           policy[k] = v;
         }
-        await save(from, { state: { ...state, policy } });
-        return json({ ok: true, policy: { salary: POLICY.salary, oneOffThreshold: POLICY.oneOffThreshold, ...policy } });
+        // paid in parts: the salary is what they come to. A new amount on its own is one part again
+        if (b.salaryParts !== undefined || b.salary !== undefined) {
+          const parts = (Array.isArray(b.salaryParts) ? b.salaryParts : []).map(amountOf);
+          if (parts.length > 6 || parts.some(x => !(x > 0))) no('Each part of the salary must be more than 0.');
+          delete policy.salaryParts;
+          if (parts.length) policy.salary = r2(parts.reduce((t, x) => t + x, 0));
+          if (parts.length > 1) policy.salaryParts = parts;
+        }
+        const rules = { ...state.rules };
+        if (b.salaryFrom !== undefined) {                      // whose deposits are your salary: closed months follow
+          const name = nameLetters(line(b.salaryFrom?.name, 120)), least = b.salaryFrom?.least === undefined ? 0 : amountOf(b.salaryFrom.least);
+          if (name) rules.salaryFrom = { name, ...(least > 0 ? { least } : {}) }; else delete rules.salaryFrom;
+        }
+        await save(from, { state: { ...state, policy, rules } }, b.salaryFrom !== undefined);
+        return json({ ok: true, policy: { salary: POLICY.salary, oneOffThreshold: POLICY.oneOffThreshold, ...policy }, salaryFrom: rules.salaryFrom ?? null });
       }
 
       if (route === 'POST /api/anchor') {
@@ -1344,6 +1420,22 @@ export default {
         return json({ ...await saveRules(from, { places }, moved ? { subscriptions: prefs } : {}), places: places.length });
       }
 
+      if (route === 'POST /api/places/ask') {
+        const texts = asList((await body<{ texts: string[] }>()).texts).map(sent).slice(0, AT_ONCE);
+        return json(texts.length ? await askAbout(env, texts) : { answers: [] });
+      }
+      if (route === 'POST /api/places/same') {
+        const b = await body<{ places: Joinable[] }>();
+        return json(await askSame(env, (Array.isArray(b.places) ? b.places : []).slice(0, COMPARED).map(p => ({ name: line(p?.name, 80), category: line(p?.category, 40), fixed: !!p?.fixed }))));
+      }
+      if (route === 'POST /api/places/sorted') {
+        const b = await body<{ items: Item[] }>(), can = new Set<string>(AI_CATEGORIES);
+        if (!Array.isArray(b.items) || b.items.length > 2000) no('Send the places as a list.');
+        const items = b.items.map((x): Item => ({ label: line(x?.label, 80), names: asList(x?.names), ...(can.has(x?.category ?? '') ? { category: x.category } : { maybe: asList(x?.maybe).filter(c => can.has(c)).slice(0, 3) }) })).filter(x => x.label && x.names.length);
+        const next = withSorted(state.rules.places ?? [], items);
+        return json({ ...await saveRules(from, { places: next }), places: next.length });
+      }
+
       if (route === 'POST /api/places/apart') {              // "No, they're different places": don't ask again
         const { key } = await body<{ key: string }>();
         if (typeof key !== 'string' || !key || key.length > 200) no('Say which two places are different.');
@@ -1385,7 +1477,7 @@ export default {
       return json({ error: 'not found' }, 404);
     } catch (e) { if (e !== OUTDATED || go === 8) return failed(e); }
   },
-  // every hour (see wrangler.jsonc triggers): share prices at the market's closing hour on trading days (Settings → Data → Share prices)
+  // every hour (see wrangler.jsonc triggers): new places are sorted, and share prices fetched at the market's closing hour on trading days (Settings → Data → Share prices)
   async scheduled(_event: ScheduledController, base: Env, ctx: ExecutionContext) {
     const env = { ...base };
     ctx.waitUntil((async () => {
@@ -1393,8 +1485,7 @@ export default {
       const now = cairo(), p = config().prices, weekday = new Date(`${now.slice(0, 10)}T12:00:00Z`).getUTCDay();
       // what was left behind: pieces of a copy that never finished restoring, old sign-in codes and counts of wrong passwords
       await env.DB.prepare("DELETE FROM kv WHERE (key >= 'restore:' AND key < 'restore;' OR key >= 'pair:' AND key < 'pair;' OR key >= 'try:' AND key < 'try;') AND updated_at < datetime('now', '-1 day')").run();
-      if (Number(now.slice(11, 13)) !== p.hour || !p.days.includes(weekday)) return;
-      const r = await refreshPrices(env); console.log('prices', r.updated);
-    })().catch(e => console.error('prices failed', e)));
+      if (Number(now.slice(11, 13)) === p.hour && p.days.includes(weekday)) { const r = await refreshPrices(env); console.log('prices', r.updated); }
+    })().catch(e => console.error('prices failed', e)).then(() => sortNew(env)).catch(e => console.error('sorting failed', e)));
   },
 } satisfies ExportedHandler<Env>;

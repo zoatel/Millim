@@ -100,3 +100,13 @@ test('an update keeps what someone changed in their settings, and tries again af
   r = await deploy(1, 1, {}, { files: { 'package.json': JSON.stringify({ name: 'x', version: '1.0.0', scripts: { 'build:web': note('build'), migrate: once } }) } });
   assert.equal(r.code, 0, r.err); assert.deepEqual(r.ran, ['build', 'migrate', 'migrate', 'migrate', 'wrangler deploy --keep-vars']);
 });
+
+test('a build that may not use the AI deploys without it, and only then', async () => {
+  const withAi = config('my-millim', '11111111-2222-4333-8444-555555555555', '"ai": { "binding": "AI" },');
+  const refuses = '#!/bin/sh\nif grep -q \'"ai"\' wrangler.jsonc; then echo refused >> "$LOG"; exit 1; fi\necho "wrangler $@" >> "$LOG"\n';
+  const files = { 'wrangler.jsonc': withAi };
+  let r = await deploy(2, 2, CI, { files }); assert.equal(r.code, 0, r.err); assert.deepEqual(r.ran, OWN);
+  r = await deploy(2, 2, CI, { files: { ...files, 'node_modules/.bin/wrangler': refuses } }); assert.equal(r.code, 0, r.err); assert.deepEqual(r.ran, ['build', 'migrate', 'refused', 'refused', OWN[2]]);
+  // on a computer it says so instead
+  r = await deploy(2, 2, {}, { files: { ...files, 'node_modules/.bin/wrangler': refuses } }); assert.equal(r.code, 1); assert.deepEqual(r.ran, ['build', 'migrate', 'refused', 'refused', 'refused']);
+});

@@ -1,7 +1,7 @@
 // Settings — like the iPhone's: short grouped lists, each row showing its value; tapping a row opens one small
 // sheet to change that one thing. Quick switches (theme, hide amounts) stay in the list.
 import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { ChevronRight, X } from 'lucide-preact';
 import { api, clearToken, type Summary } from '../api.ts';
 import { cairoToday, cur, dayShort, MINUS, money, MONTHS, shortDate, time, whole } from '../format.ts';
@@ -12,14 +12,17 @@ import { canAddHome, startAddHome } from '../device.ts';
 import { allTyped, AmountBox, cardLacks, ConnectPhone, closesOn, DaySelect, DigitChips, NumField, ordinal } from '../setupParts.tsx';
 import { cycleFrom } from '../accounts.ts';
 import { getPrivate, getTheme, setPrivate, setTheme, type Theme } from '../prefs.ts';
+import { choiceId, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
+import { storeFrom, type CloseInputs } from '../statementFiles.tsx';
+import { payChoices, payOf, type PayFrom } from '../../../src/ledger/salary.ts';
 import { idOf, inUse, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
 
 interface SettingsData {
-  policy: { salary: number; oneOffThreshold: number }; defaults: { salary: number; oneOffThreshold: number };
+  policy: { salary: number; salaryParts?: number[]; oneOffThreshold: number }; salaryFrom?: PayFrom | null; defaults: { salary: number; oneOffThreshold: number };
   unknownCards?: { last4: string; count: number }[]; lastSms: string | null; lastCopy?: string | null; coverage: Record<string, string>; pricesAt: string | null;
   anchors: Record<'current' | 'credit', { at: string; value: number } | null>;
 }
-type Open = { kind: 'update' } | { kind: 'download' } | { kind: 'restore' } | { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'prices' } | { kind: 'phone' } | null;
+type Open = { kind: 'update' } | { kind: 'download' } | { kind: 'restore' } | { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'sorting' } | { kind: 'prices' } | { kind: 'phone' } | null;
 
 const THEMES: { id: Theme; name: string }[] = [{ id: 'system', name: 'Auto' }, { id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }];
 const when = (at: string) => `${dayShort(at.slice(0, 10), cairoToday()).replace(/^(Today|Yesterday)/, w => w.toLowerCase())}${time(at) ? ` ${time(at)}` : ''}`;
@@ -93,6 +96,7 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
           <SetRow label="Bank fees" value="" onClick={() => setOpen({ kind: 'fees' })} />
           <SetRow label="Bank and time zone" value={`${c.bank}, ${cityOf(c.timeZone)}`} onClick={() => setOpen({ kind: 'bank' })} />
           <SetRow label="Share prices" value={s?.pricesAt ? when(s.pricesAt.replace(' ', 'T')) : ''} onClick={() => setOpen({ kind: 'prices' })} />
+          <SetRow label="Sort new places" value={c.sorting.ai ? 'By itself' : 'Off'} onClick={() => setOpen({ kind: 'sorting' })} />
           <WidgetSwitch c={c} field="showOwed" label={c.household.enabled ? `Widget: show what ${c.household.who} owe` : "Widget: show what's owed to you"} onSaved={changed} />
           <WidgetSwitch c={c} field="incomeInRecent" label="Show salary and interest in Latest" onSaved={changed} />
           <button class="set-row" onClick={() => { refreshAll(); onChange(); api('summary').then(() => toast('Up to date'), () => {}); }}><span class="set-label">Refresh data now</span></button>
@@ -108,8 +112,7 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
       {open?.kind === 'update' && update && <UpdateSheet u={update} onClose={() => setOpen(null)} onDownload={() => setOpen({ kind: 'download' })} />}
       {open?.kind === 'download' && <DownloadSheet onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'restore' && <RestoreSheet onClose={() => setOpen(null)} onDownload={() => setOpen({ kind: 'download' })} />}
-      {open?.kind === 'salary' && fresh && s && <AmountSheet title="Monthly salary" value={s.policy.salary} field="salary" onClose={() => setOpen(null)} onSaved={saved}
-        help="If it arrives without a message, Millim knows it by its amount." />}
+      {open?.kind === 'salary' && fresh && s && <SalarySheet s={s} onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'oneOff' && fresh && s && <AmountSheet title="One-offs start at" value={s.policy.oneOffThreshold} field="oneOffThreshold" onClose={() => setOpen(null)} onSaved={saved}
         help="A single purchase of at least this much is kept out of your usual month, like a phone or a trip." />}
       {open?.kind === 'balance' && fresh && s && <BalanceSheet s={s} summary={sum.data} onClose={() => setOpen(null)} onSaved={saved} />}
@@ -119,6 +122,7 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
       {open?.kind === 'fees' && fresh && c && <FeesSheet c={c} onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'guess' && fresh && c && <GuessSheet c={c} onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'phone' && <Sheet title="iPhone shortcut" onClose={() => setOpen(null)}><ConnectPhone manage watch={start === 'phone' || !s?.lastSms} /></Sheet>}
+      {open?.kind === 'sorting' && c && <SortingSheet c={c} onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'prices' && fresh && c && <PricesSheet c={c} onClose={() => setOpen(null)} onSaved={saved} />}
     </div>
   );
@@ -162,14 +166,27 @@ const footer = (onClose: () => void, busy: boolean, ok: boolean, save: () => voi
   <button class="btn primary" disabled={busy || !ok} onClick={save}>{busy ? 'Saving…' : label}</button>
 </>;
 
-function AmountSheet({ title, value, field, help, onClose, onSaved }: { title: string; value: number; field: 'salary' | 'oneOffThreshold'; help: string; onClose: () => void; onSaved: () => void }) {
-  const none = field === 'salary';   // someone may have none
+function AmountSheet({ title, value, field, help, onClose, onSaved }: { title: string; value: number; field: 'oneOffThreshold'; help: string; onClose: () => void; onSaved: () => void }) {
   const [v, setV] = useState<number | undefined>(value);
   const { busy, err, run } = useSave(onSaved);
   return (
-    <Sheet title={title} onClose={onClose} footer={footer(onClose, busy, v !== undefined && (none ? v >= 0 : v > 0) && v !== value, () => run(() => api('settings', { body: { [field]: v } })))}>
-      <NumField label={title} big value={value || undefined} whenEmpty={none ? 0 : undefined} placeholder={none ? 'None' : 'Type the amount'} onChange={setV} />
+    <Sheet title={title} onClose={onClose} footer={footer(onClose, busy, v !== undefined && v > 0 && v !== value, () => run(() => api('settings', { body: { [field]: v } })))}>
+      <NumField label={title} big value={value || undefined} placeholder="Type the amount" onChange={setV} />
       <p class="hint">{help} A change counts from this month on; closed months stay as they are.</p>
+      {err && <p class="error-line" role="alert">{err}</p>}
+    </Sheet>
+  );
+}
+
+/** The same question as in the setup, from the statements already added. */
+function SalarySheet({ s, onClose, onSaved }: { s: SettingsData; onClose: () => void; onSaved: () => void }) {
+  const inputs = useApi<CloseInputs>('close/inputs'), choices = useMemo(() => (inputs.data ? payChoices(storeFrom(inputs.data.statements).debit) : []), [inputs.data]);
+  const now = choices.find(c => payOf(c) === s.policy.salary && (c.from?.name ?? '') === (s.salaryFrom?.name ?? ''));
+  const [picked, setPicked] = useState<SalaryPick | null>(null), v = picked ?? (now ? { which: choiceId(now) } : { which: 'other', amount: s.policy.salary });
+  const { busy, err, run } = useSave(onSaved), body = salaryBody(v, choices);
+  return (
+    <Sheet title="Monthly salary" onClose={onClose} footer={footer(onClose, busy, !!picked && !!body && !Number.isNaN(body.salary), () => run(() => api('settings', { body })))}>
+      {inputs.loading && !inputs.data ? <Skeleton h={160} /> : <SalaryField choices={choices} value={v} onChange={setPicked} />}
       {err && <p class="error-line" role="alert">{err}</p>}
     </Sheet>
   );
@@ -382,6 +399,18 @@ const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MARKETS = ['EGX', 'NASDAQ', 'NYSE', 'LSE', 'TADAWUL', 'DFM', 'ADX'];
 
 /** When share prices are fetched: once a day, at the market's closing hour, on trading days. */
+function SortingSheet({ c, onClose, onSaved }: { c: AppConfig; onClose: () => void; onSaved: () => void }) {
+  const [ai, setAi] = useState(c.sorting.ai), { busy, err, run } = useSave(onSaved);
+  return (
+    <Sheet title="Sort new places" onClose={onClose} footer={footer(onClose, busy, ai !== c.sorting.ai, () => run(() => saveSetup({ sorting: { ai } })))}>
+      <label class="set-row static boxed"><span class="set-label">Sort them by itself<span class="sub">With the AI in your own Cloudflare account</span></span>
+        <input type="checkbox" role="switch" checked={ai} onChange={e => setAi((e.target as HTMLInputElement).checked)} /></label>
+      <p class="hint">Only the names of shops are sent to it, never amounts, dates or people. Cloudflare doesn't keep them or learn from them.</p>
+      {err && <p class="error-line" role="alert">{err}</p>}
+    </Sheet>
+  );
+}
+
 function PricesSheet({ c, onClose, onSaved }: { c: AppConfig; onClose: () => void; onSaved: () => void }) {
   const [p, setP] = useState({ ...c.prices, days: [...c.prices.days] });
   const { busy, err, run } = useSave(onSaved);

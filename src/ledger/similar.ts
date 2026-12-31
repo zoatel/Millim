@@ -10,7 +10,7 @@ import { beforeArea, isArea, isChain, soundsLike, tidyName, wasCut, wordsOf } fr
 import { otherKind, suggestCategory } from '../categorize/suggest.ts';
 import { norm } from './rules.ts';
 
-export interface PlaceLike { name: string; category: string; count: number; rule?: { label: string; amount?: number; exact?: boolean } | null; names?: string[]; raw?: string[] } // names, raw: as the bank writes it
+export interface PlaceLike { name: string; category: string; count: number; rule?: { label: string; amount?: number; exact?: boolean; by?: 'ai' } | null; names?: string[]; raw?: string[] } // names, raw: as the bank writes it
 export interface SamePlace { key: string; label: string; places: string[]; pattern: string }
 
 // a first word that many different places share
@@ -84,7 +84,7 @@ export function samePlaces(places: PlaceLike[], apart: string[] = []): SamePlace
     const g = [...set].sort((a, b) => b.count - a.count);
     if (g.length < 2) continue;
     // places that already count as different things are different, and so are two that you named yourself
-    if (new Set(g.map(p => p.category).filter(c => c && c !== 'Uncategorized')).size > 1 || new Set(g.map(kindOf).filter(Boolean)).size > 1 || g.filter(p => p.rule).length > 1) continue;
+    if (new Set(g.map(p => p.category).filter(c => c && c !== 'Uncategorized')).size > 1 || new Set(g.map(kindOf).filter(Boolean)).size > 1 || g.filter(p => p.rule && !p.rule.by).length > 1) continue;
     const letters = g.map(p => by.get(p)!.n), size = (p: P) => (cutOf(by.get(p)!) === 'word' ? 0 : 100) + by.get(p)!.n.length, long = g.reduce((a, b) => (size(b) > size(a) ? b : a)); // the longest name that's whole
     let shared = letters[0]; while (!letters.every(n => n.startsWith(shared))) shared = shared.slice(0, -1);
     const key = (g.length > 2 && shared.length >= 4 ? `${shared}*` : `${shared}*${g.map(p => p.n).sort().join('|')}`).slice(0, 200);
@@ -94,7 +94,7 @@ export function samePlaces(places: PlaceLike[], apart: string[] = []): SamePlace
     const branch = g.some(p => branches.has(p)) && n > 0;
     // later spellings are caught by how the names begin, unless that's too little or would take in another place
     const wide = shared.length >= 5 && !all.some(s => s.n.startsWith(shared) && !set.has(s.p));
-    out.push({ key, label: g.find(p => p.rule)?.name ?? (branch ? first.slice(0, n).join(' ') : letters.every(l => l.startsWith(shared) && letters.includes(shared)) ? long.name : g[0].name), places: g.map(p => p.name),
+    out.push({ key, label: g.find(p => p.rule && !p.rule.by)?.name ?? (branch ? first.slice(0, n).join(' ') : letters.every(l => l.startsWith(shared) && letters.includes(shared)) ? long.name : g[0].name), places: g.map(p => p.name),
       pattern: wide ? `${shared}*` : letters[0], count: g.reduce((t, p) => t + p.count, 0) });
   }
   return out.sort((a, b) => b.count - a.count).map(({ count: _, ...s }) => s);

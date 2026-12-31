@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { Lock } from 'lucide-preact';
 import { api, checkToken, setToken, type PlaceList } from '../api.ts';
 import { NamePlaces, toName } from '../namePlaces.tsx';
+import { choiceId, firstPick, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
 import { cairoToday, cur, money, monthName, whole } from '../format.ts';
 import { config, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
 import { combineStatements, listOf, nextMonth, type Found } from '../../../src/statements/read.ts';
@@ -87,7 +88,7 @@ export function SignIn({ ways, note }: { ways: { password: boolean; token: boole
 // Choosing the files and filling this in is work, and step 3 sends people to their bank's app: an iPhone can close Millim
 // meanwhile. So it stays on this device until the setup is done, or for a day.
 const DRAFT = 'millim.setup', FILES = 'millim.setup.files';
-interface Draft { at: number; step: number; files: number; debit: Account; card: Account; withCard: boolean; salary?: number; balance?: number; owed?: number; settled: boolean; filled: string }
+interface Draft { at: number; step: number; files: number; debit: Account; card: Account; withCard: boolean; salary?: SalaryPick; balance?: number; owed?: number; settled: boolean; filled: string }
 const keep = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { localStorage.removeItem(k); } }; // too big to keep: they're chosen again
 export const forgetDraft = () => { localStorage.removeItem(DRAFT); localStorage.removeItem(FILES); };
 function lastDraft(): { files: Picked[]; draft: Partial<Draft> } {
@@ -106,7 +107,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const [card, setCard] = useState<Account>(was.draft.card ?? { ...c.accounts.find(a => a.kind === 'credit')! });
   const [withCard, setWithCard] = useState(was.draft.withCard ?? false);
   const [typing, setTyping] = useState({ debit: false, card: false });
-  const [salary, setSalary] = useState(was.draft.salary ?? undefined);
+  const [salary, setSalary] = useState<SalaryPick>(was.draft.salary ?? {});
   const [balance, setBalance] = useState(was.draft.balance ?? undefined);
   const [owed, setOwed] = useState(was.draft.owed ?? undefined);
   const [settled, setSettled] = useState(was.draft.settled ?? false);
@@ -158,7 +159,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
         setWithCard(true);
         setCard({ ...card, numbers: [...new Set([...f.cardNumbers, ...own(card, before?.cardNumbers)])], creditLimit: f.creditLimit ?? card.creditLimit, dueDay: f.dueDay ?? card.dueDay, cycleStartDay: f.closesOn ? cycleFrom(f.closesOn.day) : card.cycleStartDay });
       }
-      if (f.salary) setSalary(f.salary.amount);
+      if (!f.pay.some(p => choiceId(p) === salary.which)) setSalary(salary.which === 'other' ? salary : firstPick(f.pay));   // an answer you gave stays
       // paid already, if the account's statements show it after the card's statement came out
       if (last) setSettled(Object.values(all.debit).flat().filter(t => t.kind === 'card_payment' && t.date.slice(0, 7) >= last.month && t.date >= (last.txns.map(t => t.posted).sort().at(-1) ?? '')).reduce((t, x) => t - x.amount, 0) >= last.amountDue - 1);
       setFilled(now);
@@ -175,7 +176,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
 
   const finish = () => run(async () => {
     const accounts = [debit, withCard ? card : { ...card, numbers: [] }];
-    if (salary !== undefined) await api('settings', { body: { salary } });
+    const pay = debit.numbers.length ? salaryBody(salary, all.found.pay) : undefined; if (pay) await api('settings', { body: pay });
     const history = { debit: all.debit, credit: withCard ? all.credit : [] }, months = [...accountMonths, ...history.credit.map(s => s.month)];
     if (months.length) {
       const before = config(), inputs = await api<CloseInputs>('close/inputs');
@@ -197,8 +198,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
     localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', '1'); useConfig(next);
     forgetDraft();
     // with a history, the places in it that Millim doesn't know come next
-    const todo = months.length ? toName(await api<PlaceList>('places').catch(() => undefined)) : { places: 0, same: 0 };
-    to(todo.places + todo.same ? 4 : 5);
+    const todo = months.length ? toName(await api<PlaceList>('places').catch(() => undefined)) : undefined;
+    to(todo && todo.fresh + todo.places + todo.same ? 4 : 5);
   });
   const back = (n: number) => <button type="button" class="btn" disabled={busy} onClick={() => to(n)}>Back</button>;
 
@@ -259,13 +260,13 @@ export function Setup({ onDone }: { onDone: () => void }) {
       {withCard && <NumField label="Owed on the credit card now" value={owed} onChange={setOwed} minus hint="The total, not only the last statement." />}
       {withCard && last && last.amountDue > 0 && <label class="set-row static boxed"><span class="set-label">{monthName(last.month).split(' ')[0]}'s card statement is paid<span class="sub num">{money(last.amountDue)} {cur()}</span></span>
         <input type="checkbox" role="switch" checked={settled} onChange={e => setSettled((e.target as HTMLInputElement).checked)} /></label>}
-      {debit.numbers.length > 0 && <NumField label="Monthly salary" value={salary} onChange={setSalary} hint={all.found.salary ? 'From your last statement. Change it if it has changed since.' : 'If it arrives without a message, Millim recognises it by this amount.'} />}
+      {debit.numbers.length > 0 && <SalaryField choices={all.found.pay} value={salary} onChange={setSalary} />}
       {err && <p class="error-line" role="alert">{err}</p>}
-      <div class="row-actions">{back(2)}<button class="btn primary" disabled={busy || [balance, owed, salary].some(Number.isNaN)} onClick={finish}>{busy ? (has ? 'Building your history…' : 'Saving…') : 'Continue'}</button></div>
+      <div class="row-actions">{back(2)}<button class="btn primary" disabled={busy || [balance, owed, salary.which === 'other' ? salary.amount : 0].some(Number.isNaN)} onClick={finish}>{busy ? (has ? 'Building your history…' : 'Saving…') : 'Continue'}</button></div>
     </Frame>
   );
   if (step === 4) return (
-    <Frame step={4} of={of} title="Name your places" sub="One tap each. Every payment there changes, past and future.">
+    <Frame step={4} of={of} title="Your places" sub={config().sorting.ai ? 'The AI in your own Cloudflare account sorts them. It only gets their names.' : 'What each shop you paid is.'}>
       <NamePlaces done="Continue" onDone={() => to(5)} />
     </Frame>
   );

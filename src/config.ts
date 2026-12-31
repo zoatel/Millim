@@ -52,9 +52,11 @@ export interface GuessRules {
 }
 /** When share prices are fetched: the market's closing hour (local time) on trading days (0 = Sunday). */
 export interface PriceSetup { market: string; hour: number; days: number[] }
+/** Sorting new places by itself (src/categorize/ai.ts). `ai`: ask the AI in the person's own Cloudflare account; only names are sent. */
+export interface SortingSetup { ai: boolean }
 export interface AppConfig {
   bank: string; timeZone: string; currency: string; accounts: Account[]; household: HouseholdSetup; widget: WidgetSetup;
-  fees: FeeProfile; guess: GuessRules; prices: PriceSetup;
+  fees: FeeProfile; guess: GuessRules; prices: PriceSetup; sorting: SortingSetup;
 }
 
 /** A fresh install, before setup: no card numbers yet, so nothing is matched until the user enters them. */
@@ -75,6 +77,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   },
   guess: { depositFrom: 5000, salaryFromDay: 20, interestUpTo: 300, smallCardFeeUnder: 50 },
   prices: { market: 'EGX', hour: 15, days: [0, 1, 2, 3, 4] },
+  sorting: { ai: true },
 };
 
 let current: AppConfig = DEFAULT_CONFIG;
@@ -82,7 +85,7 @@ export function useConfig(c: Partial<AppConfig> | null | undefined): AppConfig {
   current = { ...DEFAULT_CONFIG, ...(c ?? {}), accounts: c?.accounts?.length ? c.accounts : DEFAULT_CONFIG.accounts,
     household: { ...DEFAULT_CONFIG.household, ...(c?.household ?? {}) }, widget: { ...DEFAULT_CONFIG.widget, ...(c?.widget ?? {}) },
     fees: { ...DEFAULT_CONFIG.fees, ...(c?.fees ?? {}), instapay: { ...DEFAULT_CONFIG.fees.instapay, ...(c?.fees?.instapay ?? {}) } },
-    guess: { ...DEFAULT_CONFIG.guess, ...(c?.guess ?? {}) }, prices: { ...DEFAULT_CONFIG.prices, ...(c?.prices ?? {}) } };
+    guess: { ...DEFAULT_CONFIG.guess, ...(c?.guess ?? {}) }, prices: { ...DEFAULT_CONFIG.prices, ...(c?.prices ?? {}) }, sorting: { ...DEFAULT_CONFIG.sorting, ...(c?.sorting ?? {}) } };
   return current;
 }
 export const config = () => current;

@@ -156,14 +156,14 @@ function GettingStarted() {
   useEffect(() => {
     if (!on) return;
     Promise.all([api<{ lastSms: string | null; coverage: Record<string, string> }>('settings'), api<People>('people'), api<PlaceList>('places')])
-      .then(([x, p, l]) => { const d = { phone: !!x.lastSms && x.lastSms > since!, people: p.people.length > 0, history: Object.keys(x.coverage).length > 0, places: !l.places.some(q => q.category === 'Uncategorized' && q.count > 1), paid: l.places.length > 0 }; setDone(d); if (d.phone && d.people && d.history && d.places && !canAddHome()) end(); }).catch(() => {});
+      .then(([x, p, l]) => { const d = { phone: !!x.lastSms && x.lastSms > since!, people: p.people.length > 0, history: Object.keys(x.coverage).length > 0, places: !l.places.some(q => q.category === 'Uncategorized' && (q.count > 1 || !q.rule)), paid: l.places.length > 0 }; setDone(d); if (d.phone && d.people && d.history && d.places && !canAddHome()) end(); }).catch(() => {});
   }, [on]);
   if (!on || !done) return null;
   const steps = [
     { ok: done.history, name: 'Add your bank statements', why: 'So Millim knows your usual month', to: '#/statements' },
     ...(canAddHome() ? [{ ok: false, name: 'Add Millim to your Home Screen', why: 'It opens like an app, already signed in', to: '' }] : []),
     { ok: done.phone, name: 'Connect your iPhone', why: 'So new payments arrive by themselves', to: '#/settings/phone' },
-    ...(done.paid ? [{ ok: done.places, name: 'Name your top places', why: 'So Millim knows what each one is', to: '#/places/name' }] : []),
+    ...(done.paid ? [{ ok: done.places, name: 'Sort your places', why: 'Millim does most of them by itself', to: '#/places/name' }] : []),
     { ok: done.people, name: 'Name your friends and family', why: "So what they send you isn't counted as income", to: '#/people' },
   ];
   return (

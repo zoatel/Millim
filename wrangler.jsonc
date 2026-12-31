@@ -7,6 +7,8 @@
     // the deploy button fills in the id; by hand: npx wrangler d1 create millim-db, and paste the id it prints
     { "binding": "DB", "database_name": "millim-db", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
   ],
+  // sorts new places by itself (src/categorize/ai.ts): in your own account, within the free plan. Without this line, everything else works
+  "ai": { "binding": "AI" },
   "assets": { "directory": "./public", "binding": "ASSETS" },
   // hourly: the Worker fetches share prices at the market's closing hour from the setup (Settings → More settings → Share prices)
   "triggers": { "crons": ["0 * * * *"] },

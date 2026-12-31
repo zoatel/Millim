@@ -1,6 +1,16 @@
 {
   "changes": [
     {
+      "version": 4,
+      "date": "2026-12-31",
+      "what": [
+        "Shops are sorted by themselves: each gets its category, and its branches and spellings become one place",
+        "If you named places by hand, Places finds the ones that are the same, and joins them in one tap",
+        "Your salary is asked, not guessed, also when it comes in parts. Check yours in Settings",
+        "This uses the AI in your own Cloudflare account. It only gets the names of shops, and you can turn it off in Settings"
+      ]
+    },
+    {
       "version": 3,
       "date": "2026-12-29",
       "what": [

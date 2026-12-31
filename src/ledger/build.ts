@@ -215,7 +215,8 @@ export function buildBook(smsList: Sms[], anchors: Anchor[] = [], policy: Policy
   const rates = new Map<string, number>(); // currency → the last rate seen
   const atmAt = new Set<string>();       // ATM names, to label ATM refunds as Cash
   let atmFeeBack: { fee: number; at: string } | undefined; // a withdrawal was given back: its fee may come back too, in the days after
-  let insuredAt = '', paidAt = '', pay: Entry | undefined; // the last card insurance and the last salary
+  let insuredAt = '', pay: Entry | undefined; // the last card insurance and the last salary
+  const salary = policy.salaryParts?.length ? policy.salaryParts : policy.salary > 0 ? [policy.salary] : [], paidAt = salary.map(() => '');   // each part, and when it last came
   const pendingFx: { amount: number; at: string; entry: Entry }[] = [];
   let predicted: { amount: number; entry: Entry }[] = [];          // account fees added since the last balance we saw
   const doubts: { acc: string; gap: number; at: string; entries: Entry[]; anchor: boolean }[] = [];   // gaps nothing explained
@@ -252,7 +253,7 @@ export function buildBook(smsList: Sms[], anchors: Anchor[] = [], policy: Policy
     for (const o of doubts) if (o.acc === acc.id && mins(at) - mins(o.at) <= 7 * DAY && (o.anchor || !Number.isInteger(o.gap)))  // money held for a while, or a balance typed wrong: it undoes itself exactly
       out.push({ value: -o.gap, cost: 0.6, needs: o.anchor ? 2 : 3, use: () => { o.entries.forEach(drop); doubts.splice(doubts.indexOf(o), 1); } });
     if (kind === 'current') {
-      if (policy.salary > 0 && (!paidAt || mins(at) - mins(paidAt) > 14 * DAY)) out.push({ value: policy.salary, cost: 1, needs: 1, use: () => { paidAt = at; pay = push({ ...base, type: 'income', amount: policy.salary, merchant: 'Salary', category: 'Salary', note: `no SMS; ${note}` }); } });
+      salary.forEach((amount, i) => { if (!paidAt[i] || mins(at) - mins(paidAt[i]) > 14 * DAY) out.push({ value: amount, cost: 1, needs: 1, use: () => { paidAt[i] = at; pay = push({ ...base, type: 'income', amount, merchant: 'Salary', category: 'Salary', note: `no SMS; ${note}` }); } }); });
       // (account fees come at the end of the month: the same amount on another day is something you did)
       // What's left has to be your usual interest, unless it comes once a month: then it can be any size, but only as the month ends.
       const i = interest.get(acc.id), daily = !!i && i.n >= 3 && i.span / i.n < 12, monthly = !daily && touches((d, m) => d <= 2 || d >= (m === 2 ? 28 : 30));
@@ -418,7 +419,7 @@ export function buildBook(smsList: Sms[], anchors: Anchor[] = [], policy: Policy
       if (p.kind === 'account_transfer_out') alone = entry;
     }
     if (p.kind === 'atm_withdrawal' && p.merchant) atmAt.add(p.merchant);
-    if (p.kind === 'salary') paidAt = ev.at;
+    if (p.kind === 'salary' && salary.length) paidAt[salary.reduce((b, x, i) => (Math.abs(x - p.amount!) < Math.abs(salary[b] - p.amount!) ? i : b), 0)] = ev.at;
 
     // 2) fees the bank takes silently
     const fee = feeOf(p);

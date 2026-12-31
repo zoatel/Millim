@@ -110,5 +110,6 @@ test('suggestions in English, Arabic and Arabic in Latin letters, also from a cu
   is('Groceries', 'Test Supermark', 'سوبر ماركت تجربة', 'Test Mini Market', 'Khodar Test');
   is('Transport', 'Test Gas Station', 'Test Auto Clinic', 'بنزينة تجربة', 'Test Car Wash'); is('Clothing', 'Test Boutique', 'ملابس تجربة'); is('Shopping', 'مكتبة تجربة', 'Test Mobiles', 'Test Furniture');
   is('Education', 'Test School', 'Test Academy', 'مدرسة تجربة', 'جامعة تجربة'); is('Travel', 'Test Hotel', 'Test Airways', 'Test Tours', 'فندق تجربة'); is('Beauty & Care', 'Test Hair Salon', 'Test Beauty', 'Test Perfumes', 'صالون تجربة', 'كوافير تجربة');
-  is(undefined, 'Pharmacy College', 'Test Hotel Restaurant', 'Test University Hospital', 'Test School Bank', 'بنك تجربة', 'Test Laundry', 'Test Holding');
+  is(undefined, 'Pharmacy College', 'Test Hotel Restaurant', 'Test University Hospital', 'Test School Bank', 'بنك تجربة', 'Test Holding');
+  is('Clothing', 'Test Laundry', 'Rawan Dry Clean'); is(undefined, 'مغسلة سيارات');   // looking after clothes; a car wash could be either
 });

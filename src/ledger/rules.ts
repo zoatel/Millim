@@ -4,6 +4,7 @@ import type { CashPayback } from './household.ts';
 import type { ManualPlan } from './installments.ts';
 import { categorize, cleanMerchant, isChain, ownText, tidyName, titleCase } from '../categorize/merchants.ts';
 import { household } from '../config.ts';
+import type { PayFrom } from './salary.ts';
 
 export interface PersonRule {
   /** Name as it appears in InstaPay (the start of it is enough; several spellings allowed, Arabic too). */
@@ -47,6 +48,8 @@ export interface PlaceRule {
   patterns?: string[];
   exact?: boolean;                       // digits count too: "Test Canteen 4" as a place of its own, apart from the other numbers
   amount?: number;                       // only charges of exactly this amount (APPLE.COM at 999.99 = one subscription)
+  by?: 'ai';                             // sorted by Millim, not by you (src/categorize/ai.ts). Changing anything makes it yours
+  maybe?: string[];                      // ...and when it couldn't tell: what it might be
 }
 
 /**
@@ -62,7 +65,7 @@ export interface EntryGroup {
   entries: { date: string; time?: string; amount: number }[];
 }
 
-export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[]; installments?: ManualPlan[]; apart?: string[] } // apart: places you said are not the same (similar.ts)
+export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[]; installments?: ManualPlan[]; apart?: string[]; salaryFrom?: PayFrom } // salaryFrom: who pays you, when the bank doesn't say (salary.ts); apart: places you said are not the same (similar.ts)
 
 export const NO_RULES: Rules = { people: [], overrides: [], places: [] };
 

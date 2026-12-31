@@ -253,7 +253,7 @@ button.tx.picked .ic { background: var(--primary); color: var(--primary-ink); }
 .choice.on { border-color: var(--text); }
 .choice.off { opacity: .55; cursor: default; }
 .choice > span { display: flex; flex-direction: column; gap: 2px; }
-.choice .sub { white-space: normal; }
+.choice .sub { white-space: normal; } .choice > .grow { flex: 1; min-width: 0; } .choice > .total { align-self: center; }
 .choice input, .deposit-list input { margin-top: 3px; accent-color: var(--text); }
 .deposit-list { list-style: none; margin: 0 0 0 28px; padding: 0; }
 .deposit-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
@@ -766,6 +766,11 @@ button.tied { width: 100%; margin: 4px 0 8px; color: inherit; text-align: left; 
 /* ---------- naming places, one at a time ---------- */
 .name-places { display: flex; flex-direction: column; gap: 16px; }
 .share { display: flex; flex-direction: column; gap: 8px; padding: 0 2px; } .share .bar i { transition: width 320ms var(--ease); }
+.look-top { padding-bottom: 8px; } .look-top h2 { font-size: 19px; line-height: 26px; } .look-top .sub { margin-top: 2px; }
+.together { margin: 0; } .together .sub.wrap { white-space: normal; } .tick { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px var(--faint); } .tick.on { background: var(--accent); color: #fff; box-shadow: none; }
+.sorting .latest { min-height: 232px; margin: 0; } .sorting .latest .tx { animation: appear 320ms var(--ease); } .sorting .bar i { transition: width 480ms var(--ease); }
+.bar.waiting i { animation: waiting 1.4s ease-in-out infinite; } @keyframes waiting { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .bar.waiting i, .sorting .latest .tx { animation: none; } }
 .card.one { display: flex; flex-direction: column; gap: 16px; animation: appear 240ms var(--ease); }
 .card.one h2 { font-size: 19px; line-height: 26px; } .card.one .name-list { margin: 0; } .card.one .name-list .sub { flex: none; } .stack { display: flex; flex-direction: column; gap: 6px; }
 .place-name { width: 100%; margin-top: 10px; padding: 6px 12px; border: 0; border-radius: 12px; background: none; color: var(--text); font: inherit; font-size: 20px; line-height: 28px; font-weight: 600; text-align: center; text-overflow: ellipsis; }

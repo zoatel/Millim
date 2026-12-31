@@ -12,8 +12,9 @@ import type { DebitTxn } from '../../src/statements/cibDebit.ts';
 import type { CreditStatement } from '../../src/statements/cibCredit.ts';
 import type { Sms, Anchor } from '../../src/ledger/build.ts';
 import type { Rules } from '../../src/ledger/rules.ts';
+import type { LiveState } from '../../src/live/compute.ts';
 
-export interface CloseInputs { coverage: Record<string, string>; startedAt?: string; rules: Rules; anchors: Anchor[]; sms: Sms[]; statements: Record<string, unknown>; policy?: { salary?: number; oneOffThreshold?: number } | null }
+export interface CloseInputs { coverage: Record<string, string>; startedAt?: string; rules: Rules; anchors: Anchor[]; sms: Sms[]; statements: Record<string, unknown>; policy?: LiveState['policy'] | null }
 /** `file` is gone after a reload in the middle of the setup: what was read from it is kept (Setup.tsx). */
 export interface Picked { id: number; name: string; size: number; file?: File; state: 'reading' | 'locked' | 'done'; wrongPassword?: boolean; read?: StatementFile }
 

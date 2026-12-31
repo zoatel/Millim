@@ -68,5 +68,14 @@ if (latest && versionIn(latest) > versionIn(here)) {
   // that's running goes on using it until the new one is there, or for good if the last step fails.
   run(here, 'npm run build:web');
   run(here, 'npm run migrate', { tries: 3 });
-  run(here, 'npx wrangler deploy --keep-vars', { tries: 3 });   // variables set in Cloudflare itself (a password, say) stay
+  // variables set in Cloudflare itself (a password, say) stay
+  const last = 'npx wrangler deploy --keep-vars', file = join(here, 'wrangler.jsonc'), settings = process.env.WORKERS_CI && existsSync(file) ? readJsonc(file) : {};
+  if (settings.ai) {
+    // the AI only sorts places: an account or a build that isn't allowed to use it still gets everything else
+    try { try { start(here, last); } catch { wait(1); start(here, last); } } catch {
+      console.log("Cloudflare didn't take it with the AI, so this goes without. New places are then sorted by the words in their names.");
+      const { ai: _, ...rest } = settings; writeFileSync(file, JSON.stringify(rest, null, 2) + '\n');
+      run(here, last, { tries: 3 });
+    }
+  } else run(here, last, { tries: 3 });
 }
