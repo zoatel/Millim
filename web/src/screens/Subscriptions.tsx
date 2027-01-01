@@ -183,7 +183,7 @@ function SubForm({ sub, from, onClose, onSaved, onHide, onChangeCharge }: { sub:
         <p class="meta-line">Millim won't see its payments.{onChangeCharge && <> <button class="link sm" onClick={onChangeCharge}>Choose a charge</button></>}</p>
       )}
       <label class="field"><span>Name</span><input class="control" dir="auto" maxLength={80} value={name} placeholder="Gym, iCloud, Shahid…" onInput={e => setName((e.target as HTMLInputElement).value)} /></label>
-      <label class="field"><span>Price ({cur()})</span><input class="control num" inputMode="decimal" value={amount} onInput={e => setAmount((e.target as HTMLInputElement).value)} /></label>
+      <label class="field"><span>Price</span><span class="amount-input"><input class="control num" inputMode="decimal" value={amount} onInput={e => setAmount((e.target as HTMLInputElement).value)} /><span class="unit">{cur()}</span></span></label>
       <fieldset class="field"><legend>Charged</legend>
         <Seg label="Charged" value={cadence} options={[{ id: 'monthly', name: 'Every month' }, { id: 'yearly', name: 'Every year' }]} onChange={setCadence} />
       </fieldset>

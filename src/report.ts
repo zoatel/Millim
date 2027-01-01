@@ -139,8 +139,8 @@ const counted = (xs: string[]) => { const n = new Map<string, number>(); for (co
 const ours = new Set<string>([...CATEGORIES, 'Salary', 'Extra work', 'Interest', 'Received via InstaPay', 'Other income', 'Transfer', 'Household payback', 'Settled with people']);
 const category = (c?: string) => (!c ? 'no category' : ours.has(c) ? c : 'another category');   // only Millim's own words
 
-/** The report, and the shops you sorted yourself, which are added only if you want. `found`: how much there is to say. */
-export function report(x: ReportInput): { text: string; shops: string; found: number } {
+/** The report, and the shops you sorted yourself, which are added only if you want. `facts`: what's in it, counted. */
+export function report(x: ReportInput): { text: string; shops: string; found: number; facts: [what: string, count: number][] } {
   const lines = Object.values(x.debit).flat(), months = Object.keys(x.debit).length, unread = x.messages.filter(m => !m.loose), loose = x.messages.filter(m => m.loose), strange = lines.filter(t => t.kind === 'unknown');
   const out: string[] = [`Millim report, version ${x.version}`, '', 'WHAT IS HERE',
     `- ${[many(months, 'month of account statements', 'months of account statements'), many(x.cards, 'card statement'), many(x.kinds.length, 'bank message')].join(', ')}`,
@@ -180,8 +180,10 @@ export function report(x: ReportInput): { text: string; shops: string; found: nu
   part('CHANGED BY HAND', hand);
 
   const sorted = list.filter(p => p.rule && !p.rule.by && p.rule.category).slice(0, 80).map(p => `- ${(p.raw[0] ?? p.names[0] ?? '').replace(/\d+/g, '#').replace(/\s+/g, ' ').trim()} → ${category(p.rule!.category)}${p.rule!.was ? ` (the AI said ${category(p.rule!.was)})` : ''}`);
+  const facts = ([['Messages it couldn\'t read', unread.length], ['Messages in new words', loose.length], ['Statement lines it couldn\'t read', strange.length], ['Places the AI got wrong', fixed.length],
+    ['Places you sorted', sorted.length], ['People you named', known.length], ['Payments you changed', changes.length]] as [string, number][]).filter(([, n]) => n);
   return { text: out.join('\n'), shops: sorted.length ? ['', 'SHOPS SORTED BY HAND', ...sorted].join('\n') : '',
-    found: unread.length + loose.length + strange.length + fixed.length + changes.length + known.length + sorted.length };
+    found: facts.reduce((t, [, n]) => t + n, 0), facts };
 }
 
 /** A statement file that wasn't used: why (Millim's own sentence, without its numbers), and how its first pages are laid out. */

@@ -228,7 +228,7 @@ function PlanForm({ d, plan, purchase, fits, onClose, onDone, onChoose }: { d: C
         <button class="btn sm" onClick={onChoose}>Change</button></div>
         : <p class="meta-line">Not tied to a payment. <button class="link sm" onClick={onChoose}>Choose the payment</button></p>}
       <label class="field"><span>Name</span><input class="control" value={name} placeholder="Phone, fridge, sofa…" onInput={e => setName((e.target as HTMLInputElement).value)} /></label>
-      {!purchase && <label class="field"><span>Price ({cur()})</span><input class="control num" inputMode="decimal" value={price} onInput={e => setPrice((e.target as HTMLInputElement).value)} /></label>}
+      {!purchase && <label class="field"><span>Price</span><span class="amount-input"><input class="control num" inputMode="decimal" value={price} onInput={e => setPrice((e.target as HTMLInputElement).value)} /><span class="unit">{cur()}</span></span></label>}
       <div class="field"><span>For how many months?</span>
         <div class="chips wrap" role="group" aria-label="Months">
           {USUAL.map(n => <button type="button" key={n} class={`chip num${!other && months === n ? ' on' : ''}`} aria-pressed={!other && months === n} onClick={() => { setOther(false); setMonths(n); if (monthly !== null && n !== months) setMonthly(null); }}>{n}</button>)}
@@ -237,7 +237,7 @@ function PlanForm({ d, plan, purchase, fits, onClose, onDone, onChoose }: { d: C
         {other && <input class="control num" inputMode="numeric" aria-label="Months" value={months || ''} onInput={e => { setMonths(Math.min(60, amountIn((e.target as HTMLInputElement).value) || 0)); setMonthly(null); }} />}
       </div>
       <div class="field-row">
-        <label class="field"><span>Each month ({cur()})</span><input class="control num" inputMode="decimal" value={monthly ?? (even || '')} onInput={e => setMonthly((e.target as HTMLInputElement).value)} /></label>
+        <label class="field"><span>Each month</span><span class="amount-input"><input class="control num" inputMode="decimal" value={monthly ?? (even || '')} onInput={e => setMonthly((e.target as HTMLInputElement).value)} /><span class="unit">{cur()}</span></span></label>
         <label class="field"><span>Billed so far</span><select class="control" value={paid} onChange={e => setBilled(Number((e.target as HTMLSelectElement).value))}>
           {Array.from({ length: (months || 0) + 1 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'None yet' : `${i} of ${months}`}</option>)}</select></label>
       </div>

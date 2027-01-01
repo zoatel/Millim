@@ -1,12 +1,14 @@
 // "Who are these people?" Names from your transfers: who they probably are, all in one list to confirm, then a question for
 // the ones who only ever sent you money. What a friend sends you is paying you back, so it lowers your spending; from anyone
 // else it's income. Used by the setup, People and Review. The guessing is in src/ledger/who.ts; names never leave your Millim.
+import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { Check } from 'lucide-preact';
+import { Briefcase, Check, HandCoins, Landmark, Users } from 'lucide-preact';
 import { api, type ApiError, type People, type Person, type Relation } from './api.ts';
 import { cairoToday, cur, onDay, whole } from './format.ts';
-import { Avatar, Empty, ErrorLine, SkeletonRows, toast, useApi } from './ui.tsx';
-import { callThem, whoIsWho, type Someone } from '../../src/ledger/who.ts';
+import { ActBar, Avatar, Empty, ErrorLine, Progress, SkeletonRows, TickRow, toast, useApi } from './ui.tsx';
+import { whoIsWho, type Someone } from '../../src/ledger/who.ts';
+import { nameLetters } from '../../src/ledger/rules.ts';
 
 export const MY_ACCOUNT = 'My other account';
 
@@ -43,14 +45,22 @@ const attempt = (): void => { run().catch((e: ApiError) => toast(e.status ? e.me
 const queue = (c: Change) => { jobs.push(c); attempt(); };
 
 const GROUPS: { id: string; title: string; about: string; has: (p: Someone) => boolean }[] = [
-  { id: 'own', title: 'You', about: "Your account at another bank. Moving money there isn't spending.", has: p => p.as === 'own' && !p.known },
-  { id: 'family', title: 'Family', about: 'Their names go on like yours.', has: p => p.as === 'family' && !p.known },
+  { id: 'own', title: 'You', about: "Moving money to your own account isn't spending.", has: p => p.as === 'own' && !p.known },
+  { id: 'family', title: 'Family', about: 'Their names continue like yours.', has: p => p.as === 'family' && !p.known },
   { id: 'friend', title: 'Friends', about: 'What they send you lowers your spending.', has: p => p.as === 'friend' && !p.known },
   { id: 'known', title: 'People you already have', about: 'The bank wrote their name another way.', has: p => !!p.known },
 ];
 const transfers = (n: number) => `${n} ${n === 1 ? 'transfer' : 'transfers'}`;
 const facts = (p: Someone) => [p.inCount ? `Sent you ${whole(p.in)}` : '', p.outCount ? `you sent ${whole(p.out)}` : ''].filter(Boolean).join(', ').replace(/^y/, 'Y');
 const FEW = 8;
+const round = (hue: number, icon: ComponentChildren) => <span class="ic" style={{ '--h': hue } as Record<string, number>}>{icon}</span>;
+/** What someone who sent you money can be, and what that means for the numbers. */
+const ANSWERS: { as: Relation; name: string; means: string; hue: number; icon: typeof Users }[] = [
+  { as: 'friend', name: 'A friend', means: 'Paying me back, so I spent less', hue: 125, icon: HandCoins },
+  { as: 'family', name: 'Family', means: 'Money from home', hue: 14, icon: Users },
+  { as: 'own', name: 'Me, from another bank', means: 'Only moved, so it counts as nothing', hue: 190, icon: Landmark },
+  { as: 'other', name: 'Someone else', means: 'It counts as income', hue: 152, icon: Briefcase },
+];
 
 export function Meet({ onDone, done }: { onDone: () => void; done: string }) {
   const { data, error, loading, reload } = useApi<People>('people');
@@ -70,7 +80,7 @@ function Known({ guesses, ask, people, onDone, done }: { guesses: Someone[]; ask
 
   /** A name nobody else here has: two people can be called the same. */
   const nameFor = (p: Someone, as: Relation) => {
-    const name = as === 'own' ? MY_ACCOUNT : callThem(p.name) || p.name; let label = name;
+    const name = as === 'own' ? MY_ACCOUNT : p.call; let label = name;
     for (let n = 2; labels.current.has(label); n++) label = `${name} ${n}`;
     labels.current.add(label); return label;
   };
@@ -96,7 +106,7 @@ function Known({ guesses, ask, people, onDone, done }: { guesses: Someone[]; ask
     const one = p, label = as && nameFor(one, as);
     queue(label ? { people: [{ label, as, match: one.names }] } : { people: [], skip: one.names });
     setLeft(left.filter(x => x !== one)); setCount(count + 1);
-    toast(label ? `${callThem(one.name)}: ${WORDS[as]}` : "Skipped. Millim won't ask again.", { name: 'Undo', run: () => {
+    toast(label ? `${one.call}: ${WORDS[as]}` : "Skipped. Millim won't ask again.", { name: 'Undo', run: () => {
       queue(label ? { people: [], remove: [label] } : { people: [], ask: one.names });
       if (label) labels.current.delete(label); setLeft(now => [one, ...now.filter(x => x !== one)]); setCount(n => n - 1);
     } });
@@ -105,34 +115,32 @@ function Known({ guesses, ask, people, onDone, done }: { guesses: Someone[]; ask
   const at = asking ? p?.name ?? '' : 'list', was = useRef(at);
   useEffect(() => { if (at !== was.current) { was.current = at; shown.current = performance.now(); if (document.activeElement === document.body) box.current?.querySelector<HTMLElement>('.card')?.focus({ preventScroll: true }); } }, [at]);
 
+  const leave = () => { if (!jobs.length) document.querySelector('.toast')?.remove(); peopleSaved().catch(() => {}); onDone(); };
   return (
     <div class="name-places" ref={box}>
-      {!asking ? <section class="card" tabIndex={-1} aria-label="Are these right?">
-        <div class="look-top"><h2>Are these right?</h2><p class="sub">Untick anyone who isn't.</p></div>
-        {GROUPS.map(g => { const some = guesses.filter(g.has); return some.length > 0 && <div key={g.id} class="meet-group">
-          <h3>{g.title}</h3><p class="sub">{g.about}</p>
-          <ul class="rows together">{some.map(x => <li key={x.name}><button class="tx" role="checkbox" aria-checked={on.has(x)} onClick={() => flip(x)}>
-            <span class={`tick${on.has(x) ? ' on' : ''}`}>{on.has(x) && <Check size={16} strokeWidth={3} aria-hidden="true" />}</span>
-            <span class="tx-main"><span class="name" dir="auto">{callThem(x.name)}</span><span class="sub">{x.known ? <>Same as <bdi>{x.known}</bdi></> : facts(x)}</span></span>
-          </button></li>)}</ul></div>; })}
-        <button class="btn primary full" onClick={save}>{on.size ? `Save ${on.size === 1 ? '1 person' : `${on.size} people`}` : 'None of them'}</button>
-      </section>
-      : p ? <section class="card one" key={p.name} tabIndex={-1} aria-label={callThem(p.name)}>
-        <div class="entry-top"><Avatar name={p.name} size={52} /><h2 dir="auto">{callThem(p.name)}</h2>
-          <p class="sub num">Sent you {whole(p.in)} {cur()} in {transfers(p.inCount)}{p.outCount > 0 && `, you sent ${whole(p.out)}`}</p>
-          <p class="sub">{p.inCount + p.outCount > 1 ? 'Last ' : ''}{onDay(p.last.slice(0, 10), cairoToday())}</p></div>
-        <div class="stack" role="group" aria-label="Who is this?">
-          <button class="btn full" onClick={() => answer('friend')}>A friend, paying me back</button>
-          <button class="btn full" onClick={() => answer('family')}>Family</button>
-          <button class="btn full" onClick={() => answer('own')}>Me, from another bank</button>
-          <button class="btn full" onClick={() => answer('other')}>Someone else, so it's income</button>
-          <button class="btn ghost full" onClick={() => answer(null)}>{total > 1 ? `Skip, ${total - 1} more` : 'Skip'}</button>
-        </div>
-      </section>
-      : <section class="card" tabIndex={-1}><Empty icon={<Check size={26} aria-hidden="true" />} hue={152} title={left.length ? 'The main ones are done' : 'All done'}>
-        {left.length ? `${left.length === 1 ? 'One person' : `${left.length} people`} sent you less. They can wait.` : 'Millim asks when someone new sends you money.'}</Empty>
-        {left.length > 0 && <button class="btn full" onClick={() => setRest(true)}>Name those too</button>}</section>}
-      <button class={`btn full${!asking || p ? ' ghost' : ' primary'}`} onClick={() => { if (!jobs.length) document.querySelector('.toast')?.remove(); peopleSaved().catch(() => {}); onDone(); }}>{!asking || p ? 'Not now' : done}</button>
+      {!asking ? <>
+        <p class="lead-in">Untick anyone who isn't right. Past transfers change too.</p>
+        {GROUPS.map(g => { const some = guesses.filter(g.has); return some.length > 0 && <section key={g.id} class="card" tabIndex={-1} aria-label={g.title}>
+          <div class="look-top"><h2>{g.title}</h2><p class="sub">{g.about}</p></div>
+          <ul class="rows">{some.map(x => <TickRow key={x.name} on={on.has(x)} onFlip={() => flip(x)} lead={x.as === 'own' ? round(190, <Landmark size={18} strokeWidth={1.8} aria-hidden="true" />) : <Avatar name={x.call} size={36} />}
+            name={x.as === 'own' ? MY_ACCOUNT : x.call} sub={x.known && nameLetters(x.known) !== nameLetters(x.call) ? <>Same as <bdi>{x.known}</bdi></> : x.as === 'own' ? `In your name. ${facts(x)}` : facts(x)} />)}</ul></section>; })}
+        <ActBar><button class="btn ghost" onClick={leave}>Not now</button><button class="btn primary" onClick={save}>{on.size ? `Save ${on.size === 1 ? '1 person' : `${on.size} people`}` : 'None of them'}</button></ActBar></>
+      : p ? <>
+        <Progress at={count + 1} of={count + total} />
+        <section class="card one ask" key={p.name} tabIndex={-1} aria-label={p.call}>
+          <div class="entry-top"><Avatar name={p.call} size={56} /><h2 dir="auto">{p.call}</h2>
+            {p.inCount + p.outCount === 1 ? <p class="sub num">Sent you {whole(p.in)} {cur()}, {onDay(p.last.slice(0, 10), cairoToday())}</p> : <>
+            <p class="sub num">Sent you {whole(p.in)} {cur()}{p.inCount > 1 && ` in ${transfers(p.inCount)}`}{p.outCount > 0 && `, you sent ${whole(p.out)}`}</p>
+            <p class="sub">Last {onDay(p.last.slice(0, 10), cairoToday())}</p></>}</div>
+          <div role="group" aria-label="Who is this?"><h3 class="sheet-h">Who is this?</h3>
+            <ul class="rows">{ANSWERS.map(a => <li key={a.as}><button class="tx" onClick={() => answer(a.as)}>{round(a.hue, <a.icon size={18} strokeWidth={1.8} aria-hidden="true" />)}
+              <span class="tx-main"><span class="name">{a.name}</span><span class="sub">{a.means}</span></span></button></li>)}</ul></div>
+        </section>
+        <ActBar><button class="btn ghost" onClick={leave}>Finish later</button><button class="btn" onClick={() => answer(null)}>Skip</button></ActBar></>
+      : <><section class="card" tabIndex={-1}><Empty icon={<Check size={26} aria-hidden="true" />} hue={152} title={left.length ? 'The main ones are done' : 'All done'}>
+          {left.length ? `${left.length === 1 ? 'One person' : `${left.length} people`} sent you less. They can wait.` : 'Millim asks when someone new sends you money.'}</Empty>
+          {left.length > 0 && <button class="btn full" onClick={() => setRest(true)}>Name those too</button>}</section>
+        <ActBar><button class="btn primary" onClick={leave}>{done}</button></ActBar></>}
     </div>
   );
 }

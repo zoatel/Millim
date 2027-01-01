@@ -2,8 +2,8 @@
 import './setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callThem, ownName, samePerson, whoIsWho, type Seen } from '../src/ledger/who.ts';
-import { applyPeople, type Rules } from '../src/ledger/rules.ts';
+import { callEach, callThem, ownName, samePerson, whoIsWho, type Seen } from '../src/ledger/who.ts';
+import { applyPeople, mayBeCut, type Rules } from '../src/ledger/rules.ts';
 import { finalize, reapply } from '../src/ledger/finalize.ts';
 import type { Entry } from '../src/ledger/build.ts';
 import { startServer } from './server.ts';
@@ -48,7 +48,22 @@ test('a new spelling of someone you have is offered as them; skipped names stay 
   const { guesses, ask } = whoIsWho([seen('لينا جمال فادي', 1, 40), seen('WAEL HANY NADER', 2, 400)], people, { skipped: ['WAELHANYNADER'] });
   assert.deepEqual(guesses.map(g => [g.known, g.as]), [['Lina', 'friend']]); assert.equal(ask.length, 0);
 });
-test('what to call them: without the word the bank cut', () => { assert.equal(callThem('LINA GAMAL FADY TARE'), 'Lina Gamal Fady'); assert.equal(callThem('LINA GAMAL'), 'Lina Gamal'); });
+test('what to call them: in English letters, without the word the bank cut', () => {
+  assert.equal(callThem('LINA GAMAL FADY TARE'), 'Lina Gamal Fady Tarek'); assert.equal(callThem('LINA GAMAL'), 'Lina Gamal'); assert.equal(callThem('LINA GAMAL FADY HANY N'), 'Lina Gamal Fady Hany');
+  for (const [name, english] of [['لينا جمال فادي', 'Lina Gamal Fady'], ['أحمد هاني', 'Ahmed Hany'], ['عبد الرحمن نادر', 'Abdelrahman Nader'], ['عبدالحميد سامى', 'Abdelhamid Samy'], ['هبة الله وائل', 'Hebatallah Wael'], ['ابو بكر نادر', 'Abou Bakr Nader'], ['سيف الدين تامر', 'Seif Eldin Tamer'],
+    ['السيد نادر', 'El Sayed Nader'], ['لينا ج**** ف***', 'Lina G. F.'], ['LINA G**** F***', 'Lina G. F.'], ['وائل الششتاوى', 'Wael El Shashtawy'], ['فاطمة نفقات المعيشة', 'Fatma']]) assert.equal(callThem(name), english, name);
+  // the last word cut: finished when it can only be one name, left out when it can't
+  assert.equal(callThem('لينا تامر ياسين ابراهي'), 'Lina Tamer Yassin Ibrahim'); assert.equal(callThem('لينا تامر ياسين نادر حم'), 'Lina Tamer Yassin Nader');
+  // spelled as the bank does elsewhere, for them first and then for anyone; never with letters nobody can read
+  assert.equal(callThem(['يوسف نادر وائل', 'YOUSEF NADER']), 'Yousef Nader Wael'); assert.equal(callThem('لينا قلشاني', ['qalshany']), 'Lina Qalshany'); assert.equal(callThem('لينا قلشاني'), 'Lina Kalshany');
+  const all = whoIsWho([seen('لينا جمال فادي', 2, 200, 1, 50), seen('وائل تادرس', 1, 90)], []); assert.deepEqual([...all.guesses, ...all.ask].map(p => p.call), ['Lina Gamal Fady', 'Wael Tadros']);
+  // the same in English letters: a whole name stays however long the line is, a piece goes, and "Ibrahi" can only be Ibrahim
+  for (const [name, english] of [['LINA GAMAL FADY TAWFEK', 'Lina Gamal Fady Tawfek'], ['LINA GAMAL TAMER IBRAHI', 'Lina Gamal Tamer Ibrahim'], ['HANA TEST ADEL FAD SHAH', 'Hana Test Adel Fad'], ['LINA GAMAL TAMER ELSAYE', 'Lina Gamal Tamer Elsayed'],
+    ['LINA GAMAL HEBA ABDAL W', 'Lina Gamal Heba Abdal'], ['LINA GAMAL ABDELRAHMAN', 'Lina Gamal Abdelrahman'], ['BLUE RIVE CARE HOSPITAL', 'Blue Rive Care Hospital']]) { assert.ok(mayBeCut(name), name); assert.equal(callThem(name), english, name); }
+  // one name each in a list: two that would be called the same keep what the bank has of them
+  const call = callEach(['HANA TEST ADEL NADER K', 'HANA TEST ADEL NADER S', 'LINA GAMAL FADY HANY N', 'هاني نادر']);
+  assert.deepEqual(['HANA TEST ADEL NADER K', 'HANA TEST ADEL NADER S', 'LINA GAMAL FADY HANY N', 'هاني نادر'].map(call), ['Hana Test Adel Nader K', 'Hana Test Adel Nader S', 'Lina Gamal Fady Hany', 'Hany Nader']);
+});
 
 test('your own account: money you move is neither spending nor income, and taking it back restores both', () => {
   const rules: Rules = { people: [{ label: 'My other account', as: 'own', match: ['MONA ADEL SAMY'] }], overrides: [] }, none: Rules = { people: [], overrides: [] };

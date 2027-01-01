@@ -1,9 +1,10 @@
 // People — "Who do I exchange money with, and how is their money counted?"
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { go, useKept } from '../nav.ts';
 import { Meet, strangers, toMeet, toMeetWords } from '../meet.tsx';
 import { ChevronRight, Search, UsersRound, X } from 'lucide-preact';
 import { api, type NameStats, type People as PeopleData, type Person, type Relation } from '../api.ts';
+import { callEach } from '../../../src/ledger/who.ts';
 import { personFor } from '../../../src/ledger/rules.ts';
 import { cairoToday, MINUS, onDay, whole } from '../format.ts';
 import { ask, Avatar, Empty, EmptyLine, ErrorLine, Fold, Rows, Seg, Sheet, SkeletonRows, toast, useApi } from '../ui.tsx';
@@ -15,8 +16,9 @@ const RELATIONS: { id: Relation; name: string; plural: string; effect: string }[
   { id: 'own', name: 'Me', plural: 'My other accounts', effect: "Your own account at another bank: moving money there isn't spending." },
   { id: 'other', name: 'Other', plural: 'Others', effect: 'Just a name: their money counts as income and spending.' },
 ];
-const title = (s: string) => s.toLowerCase().replace(/\b\p{L}/gu, c => c.toUpperCase()).replace(/\s+/g, ' ').trim();
 const lastSeen = (d: string) => (d ? `Last transfer ${onDay(d.slice(0, 10), cairoToday())}` : 'No transfers yet');
+/** What to call the names nobody has said anything about: in English letters, whatever the bank wrote. */
+const useCalls = (data?: PeopleData) => useMemo(() => callEach((data?.unknown ?? []).map(n => n.name)), [data]);
 const failed = (x: unknown) => String((x as Error).message);
 
 function Totals({ s }: { s: NameStats }) {
@@ -28,7 +30,7 @@ function Totals({ s }: { s: NameStats }) {
 /** One list to confirm, then a few questions: the setup shows the same. */
 export const MeetScreen = ({ onChange }: { onChange: () => void }) => (
   <div class="screen narrow">
-    <header class="title-row"><div><h1>Who's who</h1><p class="subline">Every transfer with them changes, past and future.</p></div></header>
+    <header class="title-row"><h1>Who's who</h1></header>
     <Meet done="Done" onDone={() => { onChange(); history.state?.from ? history.back() : go('/people'); }} />
   </div>
 );
@@ -40,10 +42,10 @@ export function People({ onChange }: { onChange: () => void }) {
   const [linking, setLinking] = useState<NameStats | null>(null);
   const [tab, setTab] = useKept<'people' | 'names' | null>('tab', null);
   const q = query.trim().toLowerCase();
-  const hit = (s: string) => !q || s.toLowerCase().includes(q);
+  const call = useCalls(data ?? undefined), hit = (s: string) => !q || s.toLowerCase().includes(q);
 
   const people = (data?.people ?? []).filter(p => hit(p.label) || p.match.some(hit) || p.tags.some(hit));
-  const unknown = (data?.unknown ?? []).filter(n => hit(n.name));
+  const unknown = (data?.unknown ?? []).filter(n => hit(n.name) || hit(call(n.name)));
   const meet = toMeet(data ?? undefined);
 
   // a name that now belongs to someone also leaves Review
@@ -97,8 +99,8 @@ export function People({ onChange }: { onChange: () => void }) {
           {!unknown.length ? <EmptyLine>{q ? 'No name matches.' : 'You know everyone here.'}</EmptyLine> : (
             <Rows key={q} items={unknown} first={q ? 40 : 8} noun="names">{n => (
               <li key={n.name}><button class="person-row" onClick={() => setLinking(n)}>
-                <Avatar name={n.name} size={36} />
-                <span class="tx-main"><span class="name" dir="auto">{/[a-z]/i.test(n.name) ? title(n.name) : n.name}</span><span class="sub">{n.inCount + n.outCount === 1 ? '1 transfer' : `${n.inCount + n.outCount} transfers`}</span></span>
+                <Avatar name={call(n.name)} size={36} />
+                <span class="tx-main"><span class="name">{call(n.name)}</span><span class="sub">{n.inCount + n.outCount === 1 ? '1 transfer' : `${n.inCount + n.outCount} transfers`}</span></span>
                 <ChevronRight size={16} class="chev" aria-hidden="true" />
               </button></li>
             )}</Rows>
@@ -141,7 +143,7 @@ function EditPerson({ person: p, data, onClose, onSaved }: { person: Person; dat
   });
   const remove = async () => await ask({ title: `Remove ${p.label}?`, text: 'Their transfers go back to New names.', yes: 'Remove', danger: true }) && run(() => api(`people?label=${encodeURIComponent(p.label)}`, { method: 'DELETE' }), 'Removed');
 
-  const others = data.people.filter(x => x.label !== p.label);
+  const others = data.people.filter(x => x.label !== p.label), call = useCalls(data);
   return (
     <Sheet title={p.label} onClose={onClose} footer={<>
       <button class="btn ghost danger" onClick={remove} disabled={busy}>Remove</button>
@@ -169,7 +171,7 @@ function EditPerson({ person: p, data, onClose, onSaved }: { person: Person; dat
           <select class="control" aria-label="Merge with" value={mergeWith} onChange={x => setMergeWith((x.target as HTMLSelectElement).value)}>
             <option value="">Choose a person or a bank name…</option>
             <optgroup label="People">{others.map(o => <option key={o.label} value={o.label}>{o.label}</option>)}</optgroup>
-            <optgroup label="Not linked yet">{data.unknown.map(u => <option key={u.name} value={u.name}>{u.name}</option>)}</optgroup>
+            <optgroup label="Not linked yet">{data.unknown.map(u => <option key={u.name} value={u.name}>{call(u.name)}</option>)}</optgroup>
           </select>
           <button class="btn" disabled={busy || !mergeWith} onClick={merge}>Merge</button>
         </div>
@@ -182,8 +184,8 @@ function EditPerson({ person: p, data, onClose, onSaved }: { person: Person; dat
 }
 
 function LinkName({ name: n, data, onClose, onSaved }: { name: NameStats; data: PeopleData; onClose: () => void; onSaved: () => void }) {
-  const [into, setInto] = useState('');
-  const [label, setLabel] = useState(title(n.name));
+  const [into, setInto] = useState(''), call = useCalls(data);
+  const [label, setLabel] = useState(() => [...strangers(data).guesses, ...strangers(data).ask].find(g => g.names.includes(n.name))?.call ?? call(n.name));
   const [as, setAs] = useState<Relation>(() => strangers(data).guesses.find(g => g.names.includes(n.name))?.as ?? 'friend');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -197,7 +199,7 @@ function LinkName({ name: n, data, onClose, onSaved }: { name: NameStats; data: 
         ? <button class="btn primary" disabled={busy} onClick={() => run(() => api('people/merge', { body: { into, from: [n.name] } }))}>{busy ? 'Saving…' : 'Link'}</button>
         : <button class="btn primary" disabled={busy || !label.trim()} onClick={() => run(() => api('people', { body: { label: label.trim(), as, match: [n.name] } }))}>{busy ? 'Saving…' : 'Add person'}</button>}
     </>}>
-      <div class="person-summary"><Avatar name={n.name} size={40} /><div><p class="name"><bdi>{n.name}</bdi></p><Totals s={n} /></div></div>
+      <div class="person-summary"><Avatar name={label || call(n.name)} size={40} /><div><p class="name">{call(n.name)}</p><p class="sub">The bank writes <bdi>{n.name}</bdi></p><Totals s={n} /></div></div>
       <label class="field"><span>Someone you already have</span>
         <select class="control" value={into} onChange={x => setInto((x.target as HTMLSelectElement).value)}>
           <option value="">No, a new person</option>

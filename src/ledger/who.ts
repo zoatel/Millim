@@ -8,7 +8,8 @@
  *  - Money that only comes in says nothing: it's asked.
  */
 import { titleCase } from '../categorize/merchants.ts';
-import { bareName, nameLetters, personFor, type PersonRule } from './rules.ts';
+import { inEnglish } from './english.ts';
+import { bareName, mayBeCut, nameLetters, personFor, type PersonRule } from './rules.ts';
 
 // ---------- the same name, spelled another way ----------
 
@@ -31,7 +32,7 @@ export function wordsIn(name: string): string[] {
 }
 
 const heard = new Map<string, string>();
-/** A word in Latin letters, by its sound: Mohammad and Mohamed, Sherif and Shereef, Abdul- and Abdel-. "w" and "y" are long vowels; an "e" can be an a or an i. */
+/** A word in Latin letters, by its sound: Mohammad and Mohamed, Yasser and Yaser, Abdul- and Abdel-. "w" and "y" are long vowels; an "e" can be an a or an i. */
 function latin(w: string): string {
   let s = heard.get(w);
   if (s === undefined) {
@@ -117,22 +118,35 @@ export function ownName(descriptions: string[]): string | undefined {
 export type Relation = PersonRule['as'];
 export interface Seen { name: string; in: number; inCount: number; out: number; outCount: number; last: string }
 export type Why = 'you' | 'family' | 'both';
-/** One person, by all their names. `as` and `why`: what they probably are (none: ask). `known`: a person you already have, under another spelling. */
-export interface Someone extends Seen { names: string[]; as?: Relation; why?: Why; known?: string }
+/** One person, by all their names. `call`: what to call them. `as` and `why`: what they probably are (none: ask). `known`: a person you already have, under another spelling. */
+export interface Someone extends Seen { names: string[]; call: string; as?: Relation; why?: Why; known?: string }
 
-/** What to call them: their name as you'd write it, without a last word the bank cut short. */
-export function callThem(name: string): string {
-  const bare = bareName(name), words = bare.split(/\s+/);
-  return titleCase((bare.length >= 19 && words.length > 2 ? words.slice(0, -1) : words).join(' '));
+/** The name that says most: nothing hidden, and the longest. */
+const nicer = (a: string, b: string) => Number(/\*/.test(a)) - Number(/\*/.test(b)) || b.length - a.length;
+/** The words of these names that are in English letters, whole ones only. */
+const latinWords = (names: string[]): string[] => [...new Set(names.filter(n => !ARABIC.test(n)).flatMap(n => { const w = wordsIn(n); return (mayBeCut(n) ? w.slice(0, -1) : w).filter(x => x.length > 2 && !x.includes('*')); }))];
+/**
+ * What to call them, always in English letters and without a last word the bank cut short. A word is spelled as it is in
+ * another of their names, when the bank has one in English letters, or as it is in someone else's (`others`).
+ */
+export function callThem(names: string | string[], others: string[] = []): string {
+  const all = [names].flat().sort(nicer), mine = latinWords(all), spelling = (list: string[]) => (w: string) => { const [x] = wordsIn(w), same = x && list.find(y => sameWord(x, y)); return same ? titleCase(same) : undefined; };
+  return inEnglish(all[0], { cut: true, own: spelling(mine), like: spelling(others) });
 }
 
-const nicer = (a: string, b: string) => Number(/\*/.test(a)) - Number(/\*/.test(b)) || b.length - a.length;
+/** What to call each of these names: the same, and where two would be called the same, as the bank has them. */
+export function callEach(names: string[]): (name: string) => string {
+  const spelled = latinWords(names), calls = new Map(names.map(n => [n, callThem(n, spelled)])), times = new Map<string, number>();
+  for (const c of calls.values()) times.set(c, (times.get(c) ?? 0) + 1);
+  return n => { const c = calls.get(n) ?? callThem(n, spelled); return times.get(c)! > 1 ? inEnglish(n) : c; };
+}
+
 /** Put the names of one person together. A name that fits two different people stays on its own. */
 function together(seen: Seen[]): Someone[] {
   const out: Someone[] = [];
   for (const s of [...seen].sort((a, b) => nicer(a.name, b.name))) {
     const fit = out.filter(p => samePerson(p.name, s.name));
-    if (fit.length !== 1) { out.push({ ...s, names: [s.name] }); continue; }
+    if (fit.length !== 1) { out.push({ ...s, names: [s.name], call: '' }); continue; }
     const p = fit[0];
     p.names.push(s.name); p.in += s.in; p.inCount += s.inCount; p.out += s.out; p.outCount += s.outCount; if (s.last > p.last) p.last = s.last;
   }
@@ -158,8 +172,10 @@ function relation(p: Someone, me: string[], usual: number): Pick<Someone, 'as' |
 export function whoIsWho(unknown: Seen[], people: PersonRule[], { me, skipped = [], seen = unknown }: { me?: string; skipped?: string[]; seen?: Seen[] } = {}): { guesses: Someone[]; ask: Someone[] } {
   const no = new Set(skipped), mine = me ? wordsIn(me) : [], list = together(unknown.filter(s => !no.has(nameLetters(s.name)) && !personFor({ people, overrides: [] }, s.name)));
   const sizes = [...seen].filter(s => s.inCount).map(s => s.in / s.inCount).sort((a, b) => a - b), usual = sizes[sizes.length >> 1] ?? 0;
+  const spelled = latinWords([...seen, ...unknown].map(s => s.name));
   for (const p of list) {
     const had = people.filter(x => [x.match].flat().some(m => samePerson(m, p.name)));
+    p.call = callThem(p.names, spelled);
     Object.assign(p, had.length === 1 ? { as: had[0].as, known: had[0].label } : relation(p, mine, usual));
   }
   const weight = (a: Someone, b: Someone) => b.inCount + b.outCount - (a.inCount + a.outCount) || b.in + b.out - (a.in + a.out);

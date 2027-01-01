@@ -3,7 +3,7 @@
  * The bank cuts names (15 letters in an SMS, 20 to 25 on a statement), puts the payment company in front and the city
  * behind. Chains are in chains.ts; everything else keeps its own name, tidied, as Uncategorized.
  */
-import { CHAINS } from './chains.ts';
+import { CHAINS, PLAIN } from './chains.ts';
 import { otherKind, suggestCategory } from './suggest.ts';
 
 export const CATEGORIES = [
@@ -31,7 +31,7 @@ const FIRST_CITY = new RegExp(`^\\s+(?:${FIRST_CITIES})$`, 'i');
 /** What follows the city: area codes and the country. */
 const AREA = /^(?:[\s.\-]+(?:[NSEW]|D\s?T|\d{1,2}\s?[A-Z]?|EG|EGY|EGYPT|EPP|NULL|US|USA|GB|IE|NL|SE))*[\s.\-]*$/i;
 /** A word that needs the next one: in "Bank of Alexandria" and "New Cairo Pharmacy" the city is part of the name. */
-const UNFINISHED = /(?:^|\s)(?:EL|AL|THE|LA|LE|NEW|OLD|OF|IN|FLY|DE|DU|FOR|AND|&|ABOU?|ABU|OM|OMM|DAR|BEIT|BAB|WADI|NORTH|SOUTH|EAST|WEST|GREATER|UPPER|SOUQ|SOUK|KHAN|IBN|BANK|AIR)$/i;
+export const UNFINISHED = /(?:^|\s)(?:EL|AL|THE|LA|LE|NEW|OLD|OF|IN|FLY|DE|DU|FOR|AND|&|ABOU?|ABU|OM|OMM|DAR|BEIT|BAB|WADI|NORTH|SOUTH|EAST|WEST|GREATER|UPPER|SOUQ|SOUK|KHAN|IBN|BANK|AIR)$/i;
 
 /** The place's own words, without the payment company, the city and the area's code. */
 export function ownText(raw: string): string {
@@ -68,7 +68,9 @@ for (const [category, text] of CHAINS) for (const line of text.split(/[;\n]/)) {
     (marks.includes('~') ? sounds : spelled).set(marks.includes('~') ? once(w.map(soundOf).join('')) : w.join(''), { chain, how: marks.includes('=') ? '=' : marks.includes('^') ? '^' : '', words: w });
   }
 }
-const NAMES = new Set([...spelled.values()].map(x => x.chain.name));
+/** Credit for a phone, when the bank doesn't say whose. */
+export const RECHARGE = 'Mobile recharge';
+const NAMES = new Set([...[...spelled.values(), ...sounds.values()].map(x => x.chain.name), ...Object.values(PLAIN), RECHARGE]);
 export const isChain = (name: string) => NAMES.has(name);
 /** A whole name by its sound: "Koshary El Test" and "Kushari Altest" are the same. */
 export const soundsLike = (words: string[]) => words.map(w => once(soundOf(w))).filter(Boolean).join(' ');
@@ -160,13 +162,19 @@ function cutOf(raw: string, text = ownText(raw)): { inWord: boolean; atSpace: bo
   return { inWord: CUTS.has(at), atSpace: CUTS.has(at + 1) };
 }
 export const wasCut = (raw: string) => { const c = cutOf(raw); return c.inWord ? 'word' as const : c.atSpace && 'space'; };
+/** A statement prints a name in 20, 22 or 25 letters, then the city: "TEST KITCHEN AND COFF CAIRO E 07". The name as far as it goes, when it fills its space. */
+export function filled(raw: string): string | undefined {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  for (const n of [20, 22, 25]) if (s[n] === ' ') { const [m] = s.slice(n).matchAll(CITY); if (m?.index === 0 && AREA.test(s.slice(n + m[0].length))) return s.slice(0, n).replace(GATEWAY, '').trim(); }
+  return s.length === 15 ? ownText(raw) : undefined;            // a message has 15 letters, and nothing after them
+}
 export const isArea = (word: string) => AREAS.has(word) || STREETS.has(word);
 
-/** The words before a branch's area: "CORNER BAKERY" of "CORNER BAKERY NASR CITY 2". Without an area at the end, nothing. */
-export function beforeArea(words: string[]): string[] | undefined {
+/** The words before a branch's area: "CORNER BAKERY" of "CORNER BAKERY NASR CITY 2". Without an area at the end, nothing. `whole`: no word here was cut short. */
+export function beforeArea(words: string[], whole = false): string[] | undefined {
   let k = words.length, area = false;
   for (; k > 1; k--) {
-    const x = words[k - 1], cut = k === words.length && x.length >= 4 && AREA_STARTS.has(x);
+    const x = words[k - 1], cut = !whole && k === words.length && x.length >= 4 && AREA_STARTS.has(x);
     if (AREAS.has(x) || cut) area = true; else if (!STREETS.has(x) && !BRANCH.test(x)) break;
   }
   return area && !AREAS.has(words[k - 1]) ? words.slice(0, k) : undefined;

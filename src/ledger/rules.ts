@@ -2,7 +2,9 @@
 import type { Entry } from './build.ts';
 import type { CashPayback } from './household.ts';
 import type { ManualPlan } from './installments.ts';
-import { categorize, cleanMerchant, isChain, ownText, tidyName, titleCase } from '../categorize/merchants.ts';
+import { PLAIN } from '../categorize/chains.ts';
+import { categorize, cleanMerchant, isChain, ownText, titleCase } from '../categorize/merchants.ts';
+import { shownName } from '../categorize/names.ts';
 import { household } from '../config.ts';
 import type { PayFrom } from './salary.ts';
 
@@ -51,6 +53,7 @@ export interface PlaceRule {
   amount?: number;                       // only charges of exactly this amount (APPLE.COM at 999.99 = one subscription)
   by?: 'ai';                             // sorted by Millim, not by you (src/categorize/ai.ts). Changing anything makes it yours
   maybe?: string[];                      // ...and when it couldn't tell: what it might be
+  named?: number;                        // its name was cleaned by this version of the cleaning (NAMING in ai.ts), or typed by you: it stays
   was?: string;                          // the category the AI gave it, when you changed that: for the report (src/report.ts)
 }
 
@@ -86,7 +89,9 @@ export const bareName = (name: string) => name.replace(PURPOSE, '').trim();
 export const nameLetters = (name: string) => norm(bareName(name)).replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ـ/g, '');
 
 interface BankName { text: string; ends: Set<number>; cut: boolean; short: boolean }   // its letters, where its words end, and whether the bank may have cut it
-const CUT_FROM = 19, CUT_AT = [19, 20, 22, 23];                         // the bank cuts names at 20 or 23 characters (one less when that's a space)
+const CUT_FROM = 19, CUT_AT = [19, 20, 22, 23];                       // the bank cuts names at 20 or 23 characters (one less when that's a space)
+/** Is this name as long as the bank lets one be? Then its last word may be only the beginning of one. */
+export const mayBeCut = (name: string) => CUT_AT.includes(bareName(name).length);
 const bankNames = new Map<string, BankName>();
 function bankName(raw: string): BankName {
   let n = bankNames.get(raw);
@@ -182,14 +187,15 @@ function placeIndex(places: PlaceRule[]): PlaceIndex {
 // a place without a rule of its own, worked out once per name, text and category
 const known = new Map<string, { name: string; category: string }>();
 /**
- * A place nobody has named yet: branch numbers go ("Test Canteen 9" and "Test - Canteen 2" are one place), and a chain
+ * A place nobody has named yet: what the bank added to its name goes (names.ts), branch numbers too ("Test Canteen 9" and
+ * "Test - Canteen 2" are one place), and a chain
  * that Millim has learned since the month was closed gets its name and category. Whether it needs a review only changes
  * with its category.
  */
 function plainPlace(e: Entry): void {
   if (e.source === 'inferred' || e.source === 'derived' || PERSON_CATEGORIES.has(e.category) && e.category !== 'Bills & Phone' || ['Cash', 'Bank Fees', 'Transfer'].includes(e.category)) return;
   const open = e.category === 'Uncategorized';
-  if (!open && isChain(e.merchant)) return;
+  if (!open && isChain(e.merchant) && !(e.merchant in PLAIN)) return;
   const text = e.raw ?? e.merchant, key = `${e.merchant}|${text}|${e.category}`;
   let k = known.get(key);
   if (!k) {
@@ -197,7 +203,7 @@ function plainPlace(e: Entry): void {
     const c = categorize(text), learned = open && c.category !== 'Uncategorized';
     // what has a category already only takes the chain's name, when it's a chain of that category ("Costa Test Branch" → "Costa")
     const chain = isChain(c.name) && (open || c.category === e.category || (e.category === 'Household' && household().categories.includes(c.category)));
-    k = { name: tidyName(learned || chain || (open && e.raw && textNames(e.raw).includes(norm(e.merchant))) ? c.name : e.merchant), category: learned ? c.category : e.category };
+    k = { name: shownName(learned || chain || (open && e.raw && textNames(e.raw).includes(norm(e.merchant))) ? c.name : e.merchant, e.raw), category: learned ? c.category : e.category };
     if (known.size > 5000) known.clear();
     known.set(key, k);
   }
@@ -227,6 +233,9 @@ const CUT = 15;
 export function applyPlaces(entries: Entry[], rules: Rules): number {
   const all = rules.places ?? [], any = placeIndex(all.filter(r => r.amount === undefined));
   const priced = all.filter(r => r.amount !== undefined).map(r => ({ r, by: placeIndex([r]) }));   // one price at a place says more than the place
+  // a cleaned name that's one of a rule's: the same place, when what it counts as agrees
+  const clean = new Map<string, PlaceRule | null>();
+  for (const r of all) if (r.amount === undefined && !r.exact) for (const n of new Set([...r.match, ...(r.by ? [r.label] : [])].map(norm))) if (n) clean.set(n, clean.has(n) && clean.get(n) !== r ? null : r);
   const find = (by: PlaceIndex, e: Entry, names: string[]): PlaceRule | undefined => {
     const exact = by.exact.get(normExact(e.merchant)); if (exact) return exact;
     for (const n of names) { const r = by.byName.get(n); if (r) return r; }
@@ -239,12 +248,16 @@ export function applyPlaces(entries: Entry[], rules: Rules): number {
     if (e.baseCategory !== undefined) { if (!DERIVED.has(e.category)) e.category = e.baseCategory; delete e.baseCategory; }
     if (e.type !== 'expense' || e.counterparty || e.source === 'fee') continue;
     const names = [norm(e.merchant), ...(e.raw && all.length ? textNames(e.raw) : [])];
-    const r = priced.find(x => Math.abs(Math.abs(e.amount) - x.r.amount!) < 0.01 && find(x.by, e, names))?.r ?? find(any, e, names);
-    if (!r) { if (!e.fixBase || e.merchant === e.fixBase.merchant) plainPlace(e); continue; }   // (a name you gave one entry stays as you wrote it)
-    e.baseName = e.merchant;
+    let r = priced.find(x => Math.abs(Math.abs(e.amount) - x.r.amount!) < 0.01 && find(x.by, e, names))?.r ?? find(any, e, names);
+    if (!r) {
+      if (e.fixBase && e.merchant !== e.fixBase.merchant) continue;   // (a name you gave one entry stays as you wrote it)
+      plainPlace(e); r = clean.get(norm(e.merchant)) ?? undefined;
+      if (!r || (r.category && r.category !== e.category && e.category !== 'Uncategorized')) continue;
+    }
+    e.baseName ??= e.merchant;
     e.merchant = r.label;
     if (r.category && r.category !== e.category && !DERIVED.has(e.category)) {
-      e.baseCategory = e.category;
+      e.baseCategory ??= e.category;
       e.category = r.category;
       if (e.category !== 'Uncategorized') e.needsReview = false;
     }

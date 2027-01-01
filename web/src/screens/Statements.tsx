@@ -74,8 +74,7 @@ export function Statements({ onDone }: { onDone: () => void }) {
       <header class="title-row">
         <div>
           <h1>Statements</h1>
-          <p class="subline">{!closedText(cov) ? "A statement adds your history, checked against the bank's own totals."
-            : <>Checked with the bank's numbers up to {closedText(cov)}. {gap ? `${shortDate(gap.from)} to ${shortDate(gap.to)} isn't here yet: add ${gap.from.slice(0, 7) === gap.to.slice(0, 7) ? 'that statement' : 'those statements'} when out.` : 'Later days come from your messages.'}</>}</p>
+          <p class="subline">{!closedText(cov) ? "A statement adds your history, checked against the bank's own totals." : `Checked with the bank's numbers up to ${closedText(cov)}.`}</p>
         </div>
       </header>
 
@@ -109,6 +108,7 @@ export function Statements({ onDone }: { onDone: () => void }) {
           {have('Current account', debitMonths)}
           {(hasCard() || creditMonths.length > 0) && have('Credit card', creditMonths)}
         </dl>
+        {closedText(cov) && <p class="note">{gap ? `${shortDate(gap.from)} to ${shortDate(gap.to)} isn't here yet. Add ${gap.from.slice(0, 7) === gap.to.slice(0, 7) ? 'its statement' : 'the statements'} when ${gap.from.slice(0, 7) === gap.to.slice(0, 7) ? "it's" : "they're"} out.` : 'Later days come from your messages.'}</p>}
       </section>
     </div>
   );

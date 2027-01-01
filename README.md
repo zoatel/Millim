@@ -143,9 +143,9 @@ Download a copy first if you want to keep your history. Then delete:
 
 A Cloudflare Worker with a D1 database, and a small Preact web app. The accounting is plain TypeScript, with no AI in it.
 
-AI does one thing: it sorts shops, with Cloudflare Workers AI in your own account, inside the free plan. Two models are asked, and
-only an answer they agree on, or one that's certain, is used. They get the names of shops, never amounts, dates or people. You can turn it off
-in **Settings → Sort new places** (`src/categorize/ai.ts` has the rules).
+AI does one thing: it sorts shops, with Cloudflare Workers AI in your own account, inside the free plan. Two models are asked,
+and a third where they disagree: an answer is used when two of them agree, and the rest is asked. They get the names of shops, never
+amounts, dates or people. You can turn it off in **Settings → Sort new places** (`src/categorize/ai.ts` has the rules).
 
 | Folder | What's in it |
 |---|---|

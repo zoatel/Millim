@@ -8,7 +8,7 @@ import { debitPages, lines, random, toPdfItems } from './fakeStatements.ts';
 import { parseCib } from '../src/parser/cib.ts';
 import { setClock, startServer } from './server.ts';
 
-const NAMES = `mona adel samy tarek omar karim wael nader lina gamal fady hany salma fouad dina nour hassan hussein ali ahmed mohamed mahmoud mostafa ibrahim sayed khaled youssef sherif amr
+const NAMES = `mona adel samy tarek omar karim wael nader lina gamal fady hany salma fouad dina nour hassan hussein ali ahmed mohamed mahmoud mostafa ibrahim sayed khaled youssef amr
   amal eman iman hoda hala heba aya alaa asmaa esraa doaa donia farida farah fatma gehad hend israa jana kareem kamal laila magdy maged malak maryam mariam marwa may mervat mina mira nada nadia nagla nermine noha ola rana rania
   ramy reem rehab sahar said salah salem samar seif shaimaa shady sohaila soha tamer wafaa waleed walid yara yasmin yasser youmna zeyad ziad girgis george bishoy kirollos fekry fawzy lotfy eid mabrouk tolba ward rateb aziz bill will mark grace rose
   منى عادل سامي طارق عمر كريم وائل نادر لينا جمال فادي هاني سلمى فؤاد دينا نور حسن حسين علي أحمد محمد محمود مصطفى إبراهيم سيد خالد يوسف شريف عمرو أمل إيمان هدى هالة هبة آية علاء أسماء إسراء دعاء دنيا فريدة فرح فاطمة جهاد هند جنى كمال ليلى مجدي ماجد ملك مريم
@@ -54,6 +54,7 @@ test('the report says what wasn\'t understood and what was changed, in counts an
   assert.match(r.text, /Guessed right 0, wrong 1 \(family → friend 1\)/); assert.match(r.text, /5 payments changed: Shopping 2, Transfer 1, another category 1, only the name 1/); assert.match(r.text, /A balance fixed 1 time/); assert.match(r.text, /3 found, 1 added, 0 hidden/);
   assert.doesNotMatch(r.text, /mona|adel|samy|lina|hany|nour|dad|350|9,?000|250|maadi/i);
   assert.match(r.shops, /- NOUR CAFE # MAADI → Food & Drinks \(the AI said Shopping\)/); assert.ok(r.found > 0);          // shops only apart, for who wants to add them
+  assert.deepEqual(r.facts.slice(0, 2), [['Messages it couldn\'t read', 2], ['Messages in new words', 1]]); assert.equal(r.facts.reduce((t, [, n]) => t + n, 0), r.found); assert.ok(r.facts.every(([, n]) => n > 0));
 });
 test('nothing to say, or an empty Millim', () => { const r = report(nothing); assert.equal(r.found, 0); assert.equal(r.shops, ''); });
 

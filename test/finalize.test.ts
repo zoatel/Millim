@@ -210,7 +210,7 @@ test('places: patterns catch spellings the bank varies, and an amount narrows a 
   const other = E({ merchant: 'Apple (App Store)', amount: 9.99, category: 'Subscriptions' });
   applyPlaces([a, b, old, music, other], rules);
   assert.deepEqual([a.merchant, a.category, a.needsReview, b.merchant, old.merchant], ['The canteen', 'Food & Drinks', false, 'The canteen', 'The canteen']);
-  assert.deepEqual([music.merchant, other.merchant], ['Music app', 'Apple (App Store)']);
+  assert.deepEqual([music.merchant, other.merchant], ['Music app', 'App Store']);
 });
 
 test('household setup: off means card groceries are your own spending; a label you choose still counts', () => {

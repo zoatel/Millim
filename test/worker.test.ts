@@ -221,6 +221,16 @@ test('what the notification says, for each kind of message', async () => {
   assert.deepEqual(await say('الرقم السري المتغير الخاص بعملية الشراء الالكترونية من  TESTSHOP لبطاقة رقم 2222 بمبلغ EGP 50.00 OTP: 123456'), [null, null]);   // a code: never stored, no notification
 });
 
+test("a name the bank only writes in Arabic is shown in English letters, and what the bank wrote is kept", async () => {
+  const { get, post, sms } = await start(), ARABIC = 'رامي فوزي التجربة';
+  const said = await sms(paidIn('75.00', ARABIC, TODAY, '08:20')); assert.match(said.title, /^\+75\.00 EGP · Ramy Fawzy El /); assert.doesNotMatch(said.message, /رامي/);
+  const e = (await get('entries?month=2026-07')).entries.find((x: { amount: number }) => x.amount === 75);
+  assert.match(e.merchant, /^Ramy Fawzy El /); assert.equal(e.counterparty, ARABIC);
+  assert.match((await get('summary')).recent[0].merchant, /^Ramy Fawzy El /);
+  await post('people', { label: 'رامي', as: 'friend', match: [ARABIC] });   // a name you typed stays as you typed it
+  assert.equal((await get('entries?month=2026-07')).entries.find((x: { amount: number }) => Math.abs(x.amount) === 75).merchant, 'رامي');
+});
+
 test('a payback bigger than what was owed says all of it', async () => {
   const { post, sms } = await start();
   await post('config', { household: { enabled: true, who: 'parents', categories: ['Groceries'] } }); await post('people', { label: 'Mum', as: 'family', match: ['MONA TEST'] });

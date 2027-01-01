@@ -281,6 +281,12 @@ export function Seg<T extends string>({ value, options, onChange, label, compact
 
 // ---------- choosing a category: by its picture, not from a long menu ----------
 const TINY: Record<string, string> = { 'Wallet top-ups': 'Wallet', Uncategorized: 'None', 'Paid back by friends': 'Paid back', 'Received via InstaPay': 'InstaPay' };
+/** Every category as a picture: one tap chooses. */
+export const CatPicks = ({ label, value, options, onPick }: { label: string; value?: string; options: string[]; onPick: (c: string) => void }) => (
+  <div class="picks cats" role="group" aria-label={label}>{options.map(c => (
+    <button type="button" key={c} class={`pick${c === value ? ' on' : ''}`} aria-pressed={value === undefined ? undefined : c === value} onClick={() => onPick(c)}>
+      <Tile category={c || AUTO}>{c === value && c ? <Check size={18} strokeWidth={2.4} /> : undefined}</Tile><span>{c ? TINY[c] ?? SHORT[c] ?? c : 'Automatic'}</span></button>))}</div>
+);
 export function CatField({ label, value, options, auto, onChange }: { label: string; value: string; options: string[]; auto?: string; onChange: (c: string) => void }) {
   const [open, setOpen] = useState(!value && auto === undefined);
   const button = useRef<HTMLButtonElement>(null);
@@ -290,16 +296,26 @@ export function CatField({ label, value, options, auto, onChange }: { label: str
     <div class="field"><span>{label}</span>
       <button type="button" class="control cat-field" ref={button} aria-expanded={open} aria-label={`${label}: ${name(value)}`} onClick={() => setOpen(!open)}>
         <Tile category={value || auto || AUTO} /><span class="t">{name(value)}</span><ChevronDown size={18} class={open ? 'up' : ''} aria-hidden="true" /></button>
-      {open && <div class="picks cats" role="group" aria-label={label}>{all.map(c => (
-        <button type="button" key={c} class={`pick${c === value ? ' on' : ''}`} aria-pressed={c === value} onClick={() => { onChange(c); setOpen(false); button.current?.focus({ preventScroll: true }); }}>
-          <Tile category={c || AUTO}>{c === value && c ? <Check size={18} strokeWidth={2.4} /> : undefined}</Tile><span>{c ? TINY[c] ?? SHORT[c] ?? c : 'Automatic'}</span></button>))}</div>}
+      {open && <CatPicks label={label} value={value} options={all} onPick={c => { onChange(c); setOpen(false); button.current?.focus({ preventScroll: true }); }} />}
     </div>
   );
 }
+
+// ---------- a task on a screen of its own: one step at a time, with what to do next always at the bottom ----------
+/** Leaving is on the left, going on is on the right. The tab bar makes room for it (`flow` in main.tsx). */
+export const ActBar = ({ children }: { children: ComponentChildren }) => <div class="act-bar">{children}</div>;
+/** Which question this is. */
+export const Progress = ({ at, of }: { at: number; of: number }) => <div class="share"><p class="sub num">Question {at} of {of}</p><span class="bar" aria-hidden="true"><i style={{ width: `${Math.round(100 * (at - 1) / of)}%` }} /></span></div>;
+/** A row to tick. The whole row is the button. */
+export const TickRow = ({ on, onFlip, lead, name, sub }: { on: boolean; onFlip: () => void; lead?: ComponentChildren; name: string; sub: ComponentChildren }) => (
+  <li><button class="tx" role="checkbox" aria-checked={on} onClick={onFlip}>{lead}
+    <span class="tx-main"><span class="name" dir="auto">{name}</span><span class="sub wrap" dir="auto">{sub}</span></span>
+    <span class={`tick${on ? ' on' : ''}`}>{on && <Check size={16} strokeWidth={3} aria-hidden="true" />}</span></button></li>
+);
 
 // ---------- person avatar: a stable initial on a pale tint of its own hue ----------
 export function Avatar({ name, size = 32 }: { name: string; size?: number }) {
   let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
   const initial = [...name.trim()][0]?.toUpperCase() ?? '?';
-  return <span class="avatar" style={{ width: `${size}px`, height: `${size}px`, minWidth: `${size}px`, '--h': h } as Record<string, string | number>} aria-hidden="true">{initial}</span>;
+  return <span class="avatar" style={{ width: `${size}px`, height: `${size}px`, minWidth: `${size}px`, fontSize: `${Math.max(13, Math.round(size * .38))}px`, '--h': h } as Record<string, string | number>} aria-hidden="true">{initial}</span>;
 }

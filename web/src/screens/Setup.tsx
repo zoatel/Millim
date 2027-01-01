@@ -228,8 +228,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
       </div>}
       {!reading && gaps.length > 0 && <div class="gaps"><ul>{gaps.map(n => <li key={n}>{n}</li>)}</ul>{has && <p>You can also add statements later.</p>}</div>}
       {picked.length > 0
-        ? <><div class="row-actions"><button class="btn primary" disabled={!has || reading} onClick={useFound}>{reading ? 'Reading…' : 'Continue'}</button></div>
-          {!has && !reading && !locked && <button type="button" class="link sm" onClick={() => to(2)}>Continue without statements</button>}</>
+        ? <>{!has && !reading && !locked && <button type="button" class="link sm" onClick={() => to(2)}>Continue without statements</button>}
+          <div class="row-actions"><button class="btn primary" disabled={!has || reading} onClick={useFound}>{reading ? 'Reading…' : 'Continue'}</button></div></>
         : <><button type="button" class="link sm" onClick={() => to(2)}>I don't have any statements</button>
           <ChooseCopy words="Restore a copy of my Millim" link onChange={copy.choose} />
           <p class="stays"><Lock size={14} aria-hidden="true" />The PDFs stay on this device.</p></>}
@@ -269,7 +269,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
     </Frame>
   );
   if (step === 4 && names === 'people') return (
-    <Frame step={4} of={of} title="Your people" sub="Friends and family you send money to, and get money from.">
+    <Frame step={4} of={of} title="Your people" sub="Who sent you money decides how it counts.">
       <Meet done="Continue" onDone={() => to(5)} />
     </Frame>
   );
@@ -281,8 +281,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
   return (
     <Frame step={restored ? undefined : of} of={of} title="Connect your iPhone" sub={restored ? 'Your copy is restored. Connect your iPhone to this Millim, so new messages arrive here.' : added ? `Your history is in: ${whole(added.count)} transactions, ${monthSpan(added.months)}. From now on, bank messages keep it going.` : 'So that new payments arrive by themselves.'}>
       <ConnectPhone watch />
-      <div class="row-actions"><button class="btn primary" onClick={onDone}>Open Millim</button></div>
       <p class="hint">Not now? You'll find these steps in Settings, under iPhone shortcut.</p>
+      <div class="row-actions"><button class="btn primary" onClick={onDone}>Open Millim</button></div>
     </Frame>
   );
 }

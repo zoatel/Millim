@@ -54,7 +54,7 @@ export function DownloadSheet({ onClose, onSaved }: { onClose: () => void; onSav
     <Sheet title="Download a copy" onClose={onClose} footer={<><span class="grow" /><button class="btn" onClick={onClose}>Cancel</button>
       <button class="btn primary" disabled={!file} onClick={save}>{file ? `Save the file, ${file.size < 1e6 ? `${Math.max(1, Math.round(file.size / 1e3))} KB` : `${(file.size / 1e6).toFixed(1)} MB`}` : 'Getting it ready…'}</button></>}>
       <p>Your messages, history, places, people and settings, in one file. You can restore it here or in a new Millim.</p>
-      {err ? <ErrorLine error={err} retry={make} /> : <span class="bar" role="progressbar" aria-label="Getting the copy ready" aria-valuenow={Math.round((file ? 1 : share) * 100)}><i style={{ width: `${(file ? 1 : share) * 100}%` }} /></span>}
+      {err ? <ErrorLine error={err} retry={make} /> : !file && <span class="bar" role="progressbar" aria-label="Getting the copy ready" aria-valuenow={Math.round(share * 100)}><i style={{ width: `${share * 100}%` }} /></span>}
       <p class="hint">Keep it private: anyone who opens it can read your bank messages. It doesn't hold your password.</p>
     </Sheet>
   );

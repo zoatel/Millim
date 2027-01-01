@@ -73,8 +73,8 @@ function EditHolding({ p, onClose, onSaved }: { p: Position | null; onClose: () 
     </>}>
       {!p && <label class="field"><span>Symbol</span><input class="control" autoCapitalize="characters" autoComplete="off" spellcheck={false} maxLength={20} value={symbol} placeholder="For example: COMI" onInput={e => setSymbol((e.target as HTMLInputElement).value)} /></label>}
       <label class="field"><span>Shares</span><input class="control num" inputMode="decimal" value={shares} onInput={e => setShares((e.target as HTMLInputElement).value)} /></label>
-      <label class="field"><span>Average cost per share ({cur()})</span><input class="control num" inputMode="decimal" value={avgCost} onInput={e => setAvgCost((e.target as HTMLInputElement).value)} /></label>
-      <label class="field"><span>Price now ({cur()})</span><input class="control num" inputMode="decimal" value={price} onInput={e => setPrice((e.target as HTMLInputElement).value)} />
+      <label class="field"><span>Average cost per share</span><span class="amount-input"><input class="control num" inputMode="decimal" value={avgCost} onInput={e => setAvgCost((e.target as HTMLInputElement).value)} /><span class="unit">{cur()}</span></span></label>
+      <label class="field"><span>Price now</span><span class="amount-input"><input class="control num" inputMode="decimal" value={price} onInput={e => setPrice((e.target as HTMLInputElement).value)} /><span class="unit">{cur()}</span></span>
         {n(shares) > 0 && n(price) > 0 && n(avgCost) > 0 && <span class="hint">Worth <span class="num">{money(n(shares) * n(price))}</span>{worth ? <>, <span class="num">{money(worth)}</span> {worth < 0 ? 'less' : 'more'} than you paid.</> : ', the same as you paid.'}</span>}</label>
       {err && <p class="error-line" role="alert">{err}</p>}
     </Sheet>

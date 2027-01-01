@@ -98,8 +98,8 @@ export interface Entry {
 /** Transactions grouped for one reason; always kept out of the month's spending. */
 export interface EntryGroup { id: string; name: string; spending: boolean; category?: string; entries: { date: string; time?: string; amount: number }[] }
 export interface MonthGroup { id: string; name: string; amount: number; count: number; spending: boolean }
-export interface PlaceRule { label: string; match: string[]; category?: string; patterns?: string[]; exact?: boolean; amount?: number; by?: 'ai'; maybe?: string[]; was?: string }
-export interface Place { name: string; category: string; count: number; spent: number; last: string; names: string[]; raw: string[]; rule: PlaceRule | null }
+export interface PlaceRule { label: string; match: string[]; category?: string; patterns?: string[]; exact?: boolean; amount?: number; by?: 'ai'; maybe?: string[]; named?: number; was?: string }
+export interface Place { name: string; category: string; count: number; spent: number; last: string; names: string[]; raw: string[]; rule: PlaceRule | null; own?: boolean }
 /** Places that may be one place: Millim asks. */
 export interface SamePlace { key: string; label: string; places: string[]; pattern: string }
 export interface PlaceList { places: Place[]; same: SamePlace[]; apart?: string[] }

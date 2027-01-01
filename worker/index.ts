@@ -67,7 +67,9 @@ import { applyCashDeposits, type CashPayback } from '../src/ledger/household.ts'
 import { applySpread, monthsBetween, statementOf, type ManualPlan } from '../src/ledger/installments.ts';
 import { categorize, CATEGORIES, withoutCodes } from '../src/categorize/merchants.ts';
 import { suggestCategory } from '../src/categorize/suggest.ts';
-import { AI_CATEGORIES, answerText, AT_ONCE, COMPARED, decide, joinedItems, joinQuestion, joins, MODELS, readJoined, readSorted, sent, sortedItems, sortQuestion, textOf, toSort, withSorted, type Item, type Join, type Joinable, type PlaceSeen, type Sorted } from '../src/categorize/ai.ts';
+import { AI_CATEGORIES, answerText, asItem, AT_ONCE, cleanName, COMPARED, joinedItems, joinQuestion, joins, MODELS, NAMING, readJoined, renamed, sortedItems, sortNames, textOf, toName, toSort, withSorted, type Item, type Join, type Joinable, type PlaceSeen, type Say, type Sorted } from '../src/categorize/ai.ts';
+import { shownName } from '../src/categorize/names.ts';
+import { readablePerson } from '../src/ledger/english.ts';
 import { samePlaces } from '../src/ledger/similar.ts';
 import { ownName } from '../src/ledger/who.ts';
 import { fxOf } from '../src/ledger/fees.ts';
@@ -112,7 +114,7 @@ const clock = () => {
 };
 // A pattern is slow the first time it's used. That happens here, while the Worker starts, and not in someone's first request:
 // the free plan gives a request 10 ms, and starting a lot more.
-for (const t of ['New Shop 12 Cairo', 'مطعم جديد', 'New Shop 12 Cairo']) { suggestCategory(t); categorize(t, 1); parseCib(`EGP 1.00 ${t} 01/01/26 10:00`); }
+for (const t of ['New Shop 12 Cairo', 'مطعم جديد', 'New Shop 12 Cairo']) { suggestCategory(t); categorize(t, 1); shownName(t, `PAYMOB- ${t} PHARM`); shownName(`${t} LLC`); parseCib(`EGP 1.00 ${t} 01/01/26 10:00`); }
 clock();
 
 const egp = (n: number) => FMT2.format(Math.abs(n));
@@ -303,7 +305,7 @@ async function save(from: Start, values: { state?: LiveState; config?: AppConfig
 }
 
 // Bump when a kept shape changes, or when Millim learns new places: a deploy then never shows an old answer.
-const CACHE_VERSION = 14;
+const CACHE_VERSION = 15;
 /**
  * A worked-out answer, kept as text until something it depends on changes (its key holds the count it was made at).
  * If something changed while it was being worked out, it's given but not kept.
@@ -448,7 +450,7 @@ async function summary(from: Start, live: LiveResult) {
     netWorth: r2(current - live.credit.owed + inv.value + h.outstanding + h.scheduled),
     review: live.entries.filter(e => e.needsReview && e.type !== 'transfer').length,
     // Recent: what you bought (salary, extra work and interest too, if the widget setting says so)
-    recent: live.entries.filter(e => e.source !== 'fee' && e.type !== 'transfer' && (config().widget.incomeInRecent || !['Interest', 'Salary', 'Extra work'].includes(e.category))).slice(-8).reverse()
+    recent: live.entries.filter(e => e.source !== 'fee' && e.type !== 'transfer' && (config().widget.incomeInRecent || !['Interest', 'Salary', 'Extra work'].includes(e.category))).slice(-8).reverse().map(readablePerson)
       .map(e => ({ date: e.date, amount: e.amount, type: e.type, merchant: e.merchant, category: e.category, needsReview: e.needsReview, ...(e.currency !== cur() ? { currency: e.currency } : {}) })),
   };
 }
@@ -563,27 +565,29 @@ function changePlace(places: PlaceRule[], b: PlaceChange): { places: PlaceRule[]
   if (asList(b.patterns).some(p => p.split(/\*+/).length > 9)) no("That's a lot of words to look for. Up to seven are enough.");
   const amount = b.amount === undefined ? existing?.amount : amountOf(b.amount) > 0 ? amountOf(b.amount) : undefined;
   const was = existing?.by && existing.category && category && existing.category !== category ? existing.category : existing?.was;   // the AI was wrong: the report counts it
+  const keep = existing?.named ?? (prev && prev !== label ? NAMING : undefined);   // a name you typed, or that was cleaned already
   // a name now covered here leaves any other rule (a place kept apart by its number only takes that number)
   const next = places.filter(x => x !== existing && x.label !== label)
     .map(x => (!!x.exact !== exact ? x : { ...x, match: x.match.filter(m => !match.some(n => same(m, n))) })).filter(x => x.match.length);
   // a rule that changes nothing isn't kept
   if (exact || !(match.length === 1 && match[0] === label && !category && !patterns?.length))
-    next.push({ label, match, ...(category ? { category } : {}), ...(patterns?.length ? { patterns } : {}), ...(exact ? { exact } : {}), ...(amount ? { amount } : {}), ...(was && was !== category ? { was } : {}) });
+    next.push({ label, match, ...(category ? { category } : {}), ...(patterns?.length ? { patterns } : {}), ...(exact ? { exact } : {}), ...(amount ? { amount } : {}), ...(was && was !== category ? { was } : {}), ...(keep ? { named: keep } : {}) });
   return { places: next, from: existing?.label ?? '', to: label };
 }
 
 /** A place while its payments are counted: from the closed months, then from the live window. */
-interface Tally { key: string; said: [name: string, times: number][]; category: string; count: number; spent: number; last: string; names: string[]; raw: string[] }
+interface Tally { key: string; said: [name: string, times: number][]; category: string; count: number; spent: number; last: string; names: string[]; raw: string[]; own?: boolean }   // own: every name here is one you typed
 function tally(groups: Map<string, Tally>, entries: Entry[], rules: Map<string, PlaceRule>) {
   for (const e of entries) {
     if (!isPlace(e)) continue;
     const key = rules.has(e.merchant) ? `=${e.merchant}` : norm(e.merchant) || e.merchant; // spellings with the same letters are one place
-    const g = groups.get(key) ?? { key, said: [], category: e.baseCategory ?? (DERIVED_CATS.has(e.category) ? '' : e.category), count: 0, spent: 0, last: '', names: [], raw: [] };
+    const g = groups.get(key) ?? { key, said: [], category: e.baseCategory ?? (DERIVED_CATS.has(e.category) ? '' : e.category), count: 0, spent: 0, last: '', names: [], raw: [], own: true };
     const said = g.said.find(x => x[0] === e.merchant), name = e.baseName ?? e.merchant, raw = e.raw?.replace(/\s+/g, ' ').trim();
     if (said) said[1]++; else g.said.push([e.merchant, 1]);
     g.count++; g.spent += e.amount;
-    if (!g.names.includes(name)) g.names.push(name);
-    if (raw && g.raw.length < 8 && !g.raw.includes(raw)) g.raw.push(raw);
+    const typed = !!e.fixBase && name !== e.fixBase.merchant; if (!typed) delete g.own;   // (a name you gave one payment)
+    if (!g.names.includes(name)) { if (typed) g.names.push(name); else g.names.unshift(name); }
+    if (raw && !typed && g.raw.length < 8 && !g.raw.includes(raw)) g.raw.push(raw);
     if (e.date >= g.last) { g.last = e.date; if (!DERIVED_CATS.has(e.category)) g.category = e.category; }
     if (!g.category && e.category === 'Household') g.category = household().categories[0] ?? 'Groceries'; // only ever bought for the household
     groups.set(key, g);
@@ -597,7 +601,7 @@ async function places(from: Start) {
   // the name seen most, without the numbers when they vary
   const nameOf = (said: Tally['said']) => { const [n] = [...said].sort((a, b) => b[1] - a[1])[0]; return new Set(said.map(x => normExact(x[0]))).size > 1 ? withoutCodes(n) : n; };
   const list = [...groups.values()].map(g => ({ ...g, name: nameOf(g.said) })).sort((a, b) => b.count - a.count || b.last.localeCompare(a.last))
-    .map(g => ({ name: g.name, category: g.category, count: g.count, spent: r2(g.spent), last: g.last.slice(0, 10), names: g.names, raw: g.raw, rule: rules.get(g.name) ?? null }));
+    .map(g => ({ name: g.name, category: g.category, count: g.count, spent: r2(g.spent), last: g.last.slice(0, 10), names: g.names, raw: g.raw, rule: rules.get(g.name) ?? null, ...(g.own ? { own: true } : {}) }));
   return { updatedAt: cairo(), places: list, same: samePlaces(list, from.state.rules.apart), apart: from.state.rules.apart ?? [] };
 }
 
@@ -606,54 +610,64 @@ async function places(from: Start) {
 /** Why there was no answer: the day's free allowance is used up, or the AI is away. Either way it's tried again later. */
 type Off = 'limit' | 'away';
 const useAi = (env: Env) => !!env.AI && config().sorting.ai;
-/** One question to both models, side by side. An answer that doesn't come within half a minute is left out. */
-async function askBoth(env: Env, question: (more: Record<string, unknown>) => object): Promise<{ said: (string | undefined)[]; off?: Off }> {
-  let limit = false;
-  const said = await Promise.all(MODELS.map(async m => {
-    let late: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const o = await Promise.race([env.AI!.run(m.id, question(m.more)), new Promise((_, no) => { late = setTimeout(() => no(new Error('too slow')), 30_000); })]);
-      return answerText(o) || undefined;
-    } catch (e) { const why = String((e as Error)?.message ?? e); console.error('AI', m.id, why.slice(0, 200)); if (/\b(?:4006|3036)\b|neurons|daily (?:free )?(?:allocation|limit)/i.test(why)) limit = true; } finally { clearTimeout(late); }
-  }));
-  return { said, ...(said.some(Boolean) ? {} : { off: limit ? 'limit' as const : 'away' as const }) };
+/** Asks one model. An answer that doesn't come within half a minute is left out. `off`: why there was none at all. */
+function asker(env: Env): { say: Say; off: () => Off | undefined } {
+  let limit = false, heard = false;
+  return {
+    off: () => (heard ? undefined : limit ? 'limit' : 'away'),
+    say: async (m, question) => {
+      let late: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const o = await Promise.race([env.AI!.run(m.id, question(m.more)), new Promise((_, no) => { late = setTimeout(() => no(new Error('too slow')), 30_000); })]), t = answerText(o) || undefined;
+        heard ||= !!t; return t;
+      } catch (e) { const why = String((e as Error)?.message ?? e); console.error('AI', m.id, why.slice(0, 200)); if (/\b(?:4006|3036)\b|neurons|daily (?:free )?(?:allocation|limit)/i.test(why)) limit = true; } finally { clearTimeout(late); }
+    },
+  };
 }
 /** What these places are. Without the AI (turned off, or an install that doesn't have it) the words in a name have to do. */
 async function askAbout(env: Env, texts: string[]): Promise<{ answers: (Sorted | null)[]; off?: Off }> {
-  if (!useAi(env)) return { answers: texts.map(t => { const category = suggestCategory(t); return category ? { category, maybe: [] } : null; }) };
-  const { said: [a, b], off } = await askBoth(env, more => sortQuestion(texts, more));
-  if (off) return { answers: texts.map(() => null), off };
-  const x = a ? readSorted(a, texts.length) : [], y = b ? readSorted(b, texts.length) : [];
-  return { answers: texts.map((t, i) => (x[i] || y[i] ? decide(t, x[i], y[i]) : null)) };
+  if (!useAi(env)) return { answers: texts.map(t => { const category = suggestCategory(t); return category ? { name: cleanName(t), category, maybe: [] } : null; }) };
+  const { say, off } = asker(env), answers = await sortNames(texts, say), why = off();
+  return answers ? { answers } : { answers: texts.map(() => null), ...(why ? { off: why } : {}) };
 }
 async function askSame(env: Env, places: Joinable[]): Promise<{ joins: Join[]; off?: Off }> {
   if (!useAi(env) || places.length < 2) return { joins: [] };
-  const { said: [a, b], off } = await askBoth(env, more => joinQuestion(places, more));
-  return off ? { joins: [], off } : { joins: joins(places, a ? readJoined(a, places.length) : undefined, b ? readJoined(b, places.length) : undefined) };
+  const { say, off } = asker(env), [a, b] = await Promise.all(MODELS.map(m => say(m, more => joinQuestion(places, more)))), why = off();
+  return why ? { joins: [], off: why } : { joins: joins(places, a ? readJoined(a, places.length) : undefined, b ? readJoined(b, places.length) : undefined) };
 }
+/** Keep what the sorting found. Subscriptions tied to a place's old name follow it. */
+async function saveSorted(from: Start, items: Item[]) {
+  const before = from.state.rules.places ?? [], places = withSorted(before, items), to = renamed(before, places), prefs = await getKv(from.env, 'subscriptions', EMPTY.subscriptions());
+  const moved = prefs.added.some(a => a.match && to.has(a.match)) || prefs.hidden.some(n => to.has(n));
+  if (moved) { prefs.added = prefs.added.map(a => (a.match && to.has(a.match) ? { ...a, match: to.get(a.match)! } : a)); prefs.hidden = [...new Set(prefs.hidden.map(n => to.get(n) ?? n))]; }
+  return { ...await saveRules(from, { places }, moved ? { subscriptions: prefs } : {}), places: places.length };
+}
+/** How many places an hour: two questions to each model. */
+const HOURLY = AT_ONCE * 2;
 /**
- * New places since the last time, sorted without anyone asking: every hour, when something was saved since. The app does the
- * same for a whole history at once, faster (web/src/sorting.ts).
+ * New places since the last time, sorted without anyone asking: every hour, when something was saved since. Names from before
+ * Millim could clean them are done here too. The app does the same for a whole history at once, faster (web/src/sorting.ts).
  */
 async function sortNew(env: Env): Promise<void> {
   if (!useAi(env)) return;
-  let from = startFrom(env, await read(env, START));
-  if (!isSetUp() || await getKv(env, 'sorted', -1) === from.all) return;
-  const list = (JSON.parse(await kept(from, 'places', 'all', () => places(from))) as { places: PlaceSeen[] }).places, todo = list.filter(toSort).slice(0, AT_ONCE * 2);
+  let from = startFrom(env, await read(env, START)); const doneAt = (all: number) => `${all}:${NAMING}`;
+  if (!isSetUp() || await getKv(env, 'sorted', '') === doneAt(from.all)) return;
+  const list = (JSON.parse(await kept(from, 'places', 'all', () => places(from))) as { places: PlaceSeen[] }).places, open = (p: PlaceSeen) => toSort(p) || toName(p);
+  const todo = [...list.filter(toSort), ...list.filter(toName)].slice(0, HOURLY);
   if (todo.length) {
-    const answers = new Map<string, Sorted>(), parts = [todo.slice(0, AT_ONCE), todo.slice(AT_ONCE)].filter(p => p.length);
+    const answers = new Map<string, Sorted>(), parts = Array.from({ length: Math.ceil(todo.length / AT_ONCE) }, (_, i) => todo.slice(i * AT_ONCE, (i + 1) * AT_ONCE));
     await Promise.all(parts.map(async part => (await askAbout(env, part.map(textOf))).answers.forEach((x, i) => { if (x) answers.set(part[i].name, x); })));
     if (!answers.size) return;                                // the AI is away, or the day's allowance is used up: next hour again
     let items = sortedItems(todo, answers);
-    const all: Item[] = [...items, ...list.filter(p => !toSort(p)).map(p => ({ label: p.name, names: p.names, category: p.category }))].slice(0, COMPARED), yours = new Set(list.filter(p => p.rule && !p.rule.by).map(p => p.name));
-    const same = await askSame(env, all.map((x, i) => ({ name: x.label, category: x.category ?? 'Uncategorized', fixed: i >= items.length && yours.has(x.label) })));
+    const yours = new Set(list.filter(p => p.rule && !p.rule.by).map(p => p.name)), all: Item[] = [...items, ...list.filter(p => !open(p)).map(asItem)].slice(0, COMPARED);
+    const same = await askSame(env, all.map((x, i) => ({ name: x.label, category: x.category ?? 'Uncategorized', fixed: !!x.of || (i >= items.length && yours.has(x.label)) })));
     // only what a new place is part of: the others were compared before
     items = joinedItems(items, all, same.joins.filter(j => j.places.some(i => i < items.length)));
-    for (let go = 1; ; go++) try { from = startFrom(env, await read(env, START)); await saveRules(from, { places: withSorted(from.state.rules.places ?? [], items) }); break; } catch (e) { if (e !== OUTDATED || go === 8) throw e; }
-    console.log('sorted', items.length, 'new places');
-    if (list.filter(toSort).length > todo.length) return;     // the rest in an hour
+    for (let go = 1; ; go++) try { from = startFrom(env, await read(env, START)); await saveSorted(from, items); break; } catch (e) { if (e !== OUTDATED || go === 8) throw e; }
+    console.log('sorted', items.length, 'places');
+    if (list.filter(open).length > todo.length) return;       // the rest in an hour
   }
-  await put(env, 'sorted', todo.length ? from.all + 1 : from.all).run();
+  await put(env, 'sorted', doneAt(todo.length ? from.all + 1 : from.all)).run();
 }
 
 // ---------- share prices (TradingView's public scanner; 15-minute delayed) ----------
@@ -730,7 +744,7 @@ function notification(parsed: ParsedSms, mine: Entry[], s: Summary, text: string
   if (parsed.kind === 'declined') return { title: `Declined${parsed.amount ? `: ${money(parsed.amount)}` : ''}${parsed.merchant ? ` · ${apart(parsed.merchant)}` : ''}`, body: 'Nothing was taken.' };
   if (parsed.kind === 'card_statement') return { title: `Card statement: ${money(parsed.amount!)}`, body: `Due ${dayWords(String(parsed.extra?.dueDate))} · minimum ${egp(Number(parsed.extra?.minimumDue))}` };
   if (parsed.kind === 'autopay_notice') return { title: `Autopay: ${money(parsed.amount!)}`, body: `Will be taken for the credit card on ${dayWords(String(parsed.extra?.dueDate))}` };
-  const e = mine.find(x => x.source === 'sms') ?? mine[0];
+  const found = mine.find(x => x.source === 'sms') ?? mine[0], e = found && readablePerson(found);
   if (!e) return null;
   const month = monthLine(s), who = apart(e.merchant);
   const fee = mine.filter(x => x.source === 'fee').reduce((t, x) => t + x.amount, 0), feeNote = fee ? ` (+${egp(fee)} fee)` : '';
@@ -1002,12 +1016,12 @@ export default {
         if (!/^\d{4}-\d{2}$/.test(month)) return json({ error: 'Say which month, like 2026-12.' }, 400);
         const [frozen, live] = await Promise.all([frozenEntries(from, { month }), loadLive(from)]);
         const entries = [...frozen, ...live.entries.filter(e => e.date.startsWith(month))].sort((a, b) => b.date.localeCompare(a.date));
-        return json({ month, entries });
+        return json({ month, entries: entries.map(readablePerson) });
       }
 
       if (route === 'GET /api/review') {
         const live = await loadLive(from);
-        return json({ entries: live.entries.filter(e => e.needsReview && e.type !== 'transfer').reverse() });
+        return json({ entries: live.entries.filter(e => e.needsReview && e.type !== 'transfer').reverse().map(readablePerson) });
       }
 
       if (route === 'POST /api/review') {
@@ -1332,7 +1346,7 @@ export default {
         const yours = (x: { name: string; amount: number }) => prefs.added.some(a => { const t = found.tracked[a.id], price = t?.amount ?? a.amount;
           return a.match ? (sameName(a.match, x.name) || sameName(t?.name, x.name)) && Math.abs(x.amount - price) <= price * 0.25 : sameName(a.name, x.name); });
         const list = [
-          ...found.subscriptions.filter(x => !yours(x)).map(x => ({ ...x, source: 'found' as const, hidden: prefs.hidden.includes(x.name) })),
+          ...found.subscriptions.filter(x => !yours(x)).map(x => ({ ...x, source: 'found' as const, hidden: prefs.hidden.some(n => n === x.name || shownName(n) === x.name) })),
           ...prefs.added.map(a => {
             const t = a.match ? found.tracked[a.id] : null;
             const amount = t?.amount ?? a.amount;
@@ -1352,7 +1366,7 @@ export default {
         else if (route === 'POST /api/subscriptions/hide') {
           const b = await body<{ name: string; hidden: boolean }>();
           if (typeof b.name !== 'string' || !b.name || b.name.length > 200) no('Say which subscription to hide.');
-          prefs.hidden = [...prefs.hidden.filter(n => n !== b.name), ...(b.hidden ? [b.name] : [])].slice(-300);
+          prefs.hidden = [...prefs.hidden.filter(n => n !== b.name && shownName(n) !== b.name), ...(b.hidden ? [b.name] : [])].slice(-300);
         } else {
           const b = await body<Partial<ManualSub>>();
           const name = line(b.name, 80), amount = amountOf(b.amount), day = Number(b.day), month = Number(b.month), match = line(b.match, 200), within = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
@@ -1450,7 +1464,7 @@ export default {
       }
 
       if (route === 'POST /api/places/ask') {
-        const texts = asList((await body<{ texts: string[] }>()).texts).map(sent).slice(0, AT_ONCE);
+        const texts = asList((await body<{ texts: string[] }>()).texts).map(t => t.slice(0, 80)).slice(0, AT_ONCE);
         return json(texts.length ? await askAbout(env, texts) : { answers: [] });
       }
       if (route === 'POST /api/places/same') {
@@ -1460,9 +1474,8 @@ export default {
       if (route === 'POST /api/places/sorted') {
         const b = await body<{ items: Item[] }>(), can = new Set<string>(AI_CATEGORIES);
         if (!Array.isArray(b.items) || b.items.length > 2000) no('Send the places as a list.');
-        const items = b.items.map((x): Item => ({ label: line(x?.label, 80), names: asList(x?.names), ...(can.has(x?.category ?? '') ? { category: x.category } : { maybe: asList(x?.maybe).filter(c => can.has(c)).slice(0, 3) }) })).filter(x => x.label && x.names.length);
-        const next = withSorted(state.rules.places ?? [], items);
-        return json({ ...await saveRules(from, { places: next }), places: next.length });
+        const items = b.items.map((x): Item => ({ label: line(x?.label, 80), names: asList(x?.names), ...(can.has(x?.category ?? '') ? { category: x.category } : { maybe: asList(x?.maybe).filter(c => can.has(c)).slice(0, 3) }), ...(line(x?.of, 80) ? { of: line(x.of, 80) } : {}), ...(x?.plain ? { plain: true } : {}) })).filter(x => x.label && x.names.length);
+        return json(await saveSorted(from, items));
       }
 
       if (route === 'POST /api/places/apart') {              // "No, they're different places": don't ask again

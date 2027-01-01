@@ -107,17 +107,19 @@ function App() {
   // a screen that isn't one of the tabs can go back to where it was opened from
   const deep = !TABS.some(t => t.path === r) && active !== NAV[0];
   const nameOf = (p: string) => (p === '/more' ? 'More' : NAV.find(n => n.path === '/' + (p.split('/')[1] ?? ''))?.name ?? 'Back');
-  const back = base === '/places' && arg ? (from === '/review' ? 'Review' : from === '/' ? 'Overview' : 'Places') : from && nameOf(from) !== active.name ? nameOf(from) : base === '/activity' ? 'Overview' : 'More';
+  // a task with steps of its own, like sorting places: the tab bar makes room for what to do next
+  const flow = (base === '/places' && !!arg) || (base === '/people' && arg === 'meet');
+  const back = flow ? (from === '/review' ? 'Review' : from === '/' ? 'Overview' : active.name) : from && nameOf(from) !== active.name ? nameOf(from) : base === '/activity' ? 'Overview' : 'More';
   // the browser's tab and a screen reader say where you are; what was pressed to get here is gone, so the keyboard starts at the new screen
   const canvas = useRef<HTMLElement>(null), first = useRef(true);
   useEffect(() => {
     document.title = active === NAV[0] ? 'Millim' : `${active.name} · Millim`;
     if (first.current) first.current = false; else if (!document.activeElement || document.activeElement === document.body) canvas.current?.focus({ preventScroll: true });
   }, [k, active]);
-  const goBack = () => (from ? history.back() : go(base === '/activity' ? '/' : base === '/places' && arg ? '/places' : '/more'));
+  const goBack = () => (from ? history.back() : go(base === '/activity' ? '/' : flow ? base : '/more'));
 
   return (
-    <div class={`app${deep ? ' deep' : ''}`}>
+    <div class={`app${deep ? ' deep' : ''}${flow ? ' flow' : ''}`}>
       <aside class="sidebar">
         <a class="brand" href="#/"><Mark /><span><b>Millim</b><span class="scope">{config().bank} · personal</span></span></a>
         <nav aria-label="Main">
@@ -135,7 +137,7 @@ function App() {
 
       <header class={`phone-bar${scrolled ? ' scrolled' : ''}${lifted ? ' lifted' : ''}`}>
         {deep && <button class="back" onClick={goBack} aria-label={`Back to ${back}`}><ChevronLeft size={24} aria-hidden="true" />{back}</button>}
-        <span class="bar-title" aria-hidden="true">{base === '/' ? MONTHS[+month.slice(5, 7) - 1] : active.name}</span>
+        <span class="bar-title" aria-hidden="true">{base === '/' ? MONTHS[+month.slice(5, 7) - 1] : flow ? (base === '/people' ? "Who's who" : 'Sort your places') : active.name}</span>
       </header>
       <div class="pull" aria-hidden="true"><span /></div>
       <main class="canvas" ref={canvas} tabIndex={-1}><Safe key={k}>{screen}</Safe></main>

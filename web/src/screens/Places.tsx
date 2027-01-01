@@ -13,7 +13,7 @@ import { CatField, Empty, EmptyLine, ErrorLine, Fold, Rows, Sheet, SkeletonRows,
 
 export const NameScreen = ({ find }: { find?: boolean }) => (
   <div class="screen narrow">
-    <header class="title-row"><div><h1>Sort your places</h1><p class="subline">Every payment there changes, past and future.</p></div></header>
+    <header class="title-row"><h1>Sort your places</h1></header>
     <NamePlaces find={find} done="Done" onDone={() => (history.state?.from ? history.back() : go('/places'))} />
   </div>
 );

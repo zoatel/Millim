@@ -1,4 +1,5 @@
 import { config } from '../../src/config.ts';
+import { PLAIN } from '../../src/categorize/chains.ts';
 // Numbers and dates, one way everywhere: separators, fixed decimals for money, a true minus sign.
 const F2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const F0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -43,7 +44,7 @@ export const onDay = (day: string, today: string) => { const d = dayShort(day, t
 /** True on a phone-sized screen. */
 export const isPhone = () => matchMedia('(max-width: 760px)').matches;
 /** Notes from the server carry machine dates ("2026-11-25 08:07"): show them the way the rest of the app does. */
-export const readable = (s: string) => s.replace(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/g, (_, y, m, d, t) => `${MON[+m - 1]} ${+d}${t ? ` ${t}` : ''}`);
+export const readable = (s: string) => Object.entries(PLAIN).reduce((t, [k, v]) => t.replace(k, v), s).replace(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/g, (_, y, m, d, t) => `${MON[+m - 1]} ${+d}${t ? ` ${t}` : ''}`);
 
 /** Account names come from the app's setup: "Debit ••1234" in the entry's sheet, "Debit" in list rows. */
 export { accountLabel, accountShort, cur } from '../../src/config.ts';

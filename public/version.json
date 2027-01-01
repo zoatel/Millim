@@ -1,6 +1,17 @@
 {
   "changes": [
     {
+      "version": 6,
+      "date": "2027-01-01",
+      "what": [
+        "Sorting places and Who's who: one step at a time, with what to do next always at the bottom of the screen",
+        "When Millim asks who someone is, each answer says how their money will count",
+        "Places get clean names: no payment company, no card machine, and no half words. A name you wrote yourself never changes",
+        "Sorting gets more shops right: a third opinion is asked when the first two disagree",
+        "People's names are in English letters, also when the bank only writes them in Arabic"
+      ]
+    },
+    {
       "version": 5,
       "date": "2027-01-01",
       "what": [
