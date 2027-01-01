@@ -1,6 +1,6 @@
 // People — "Who do I exchange money with, and how is their money counted?"
 import { useMemo, useState } from 'preact/hooks';
-import { go, useKept } from '../nav.ts';
+import { go, jump, useKept } from '../nav.ts';
 import { Meet, strangers, toMeet, toMeetWords } from '../meet.tsx';
 import { ChevronRight, Search, UsersRound, X } from 'lucide-preact';
 import { api, type NameStats, type People as PeopleData, type Person, type Relation } from '../api.ts';
@@ -31,7 +31,7 @@ function Totals({ s }: { s: NameStats }) {
 export const MeetScreen = ({ onChange }: { onChange: () => void }) => (
   <div class="screen narrow">
     <header class="title-row"><h1>Who's who</h1></header>
-    <Meet done="Done" onDone={() => { onChange(); history.state?.from ? history.back() : go('/people'); }} />
+    <Meet done="Done" onDone={() => { onChange(); history.state?.from ? history.back() : jump('/people'); }} />
   </div>
 );
 

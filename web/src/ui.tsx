@@ -167,7 +167,7 @@ addEventListener('keydown', e => { if (e.key === 'Tab' || e.key.startsWith('Arro
 
 /** Everything but this sheet can't be reached, by the keyboard or a screen reader, until it closes. */
 const covered = new Map<Element, number>();                  // under how many sheets
-function cover(sheet: HTMLElement) {
+export function cover(sheet: HTMLElement) {
   const mine: Element[] = [];
   for (let el: Element = sheet; el !== document.body && el.parentElement; el = el.parentElement)
     for (const x of el.parentElement.children) if (x !== el && !x.matches('.toast, .spoken, script')) mine.push(x);
@@ -302,7 +302,7 @@ export function CatField({ label, value, options, auto, onChange }: { label: str
 }
 
 // ---------- a task on a screen of its own: one step at a time, with what to do next always at the bottom ----------
-/** Leaving is on the left, going on is on the right. The tab bar makes room for it (`flow` in main.tsx). */
+/** Leaving is on the left, going on is on the right. The navigation button makes room for it (`flow` in main.tsx). */
 export const ActBar = ({ children }: { children: ComponentChildren }) => <div class="act-bar">{children}</div>;
 /** Which question this is. */
 export const Progress = ({ at, of }: { at: number; of: number }) => <div class="share"><p class="sub num">Question {at} of {of}</p><span class="bar" aria-hidden="true"><i style={{ width: `${Math.round(100 * (at - 1) / of)}%` }} /></span></div>;

@@ -18,7 +18,7 @@ test('one person in two spellings, two alphabets, or cut short', () => {
 });
 test('...but not two people', () => {
   for (const [a, b] of [['MAHMOUD ADEL SAMY', 'MOHAMED ADEL SAMY'], ['محمد عادل سامي', 'MAHMOUD ADEL SAMY'], ['HASSAN SAMY WAEL', 'HUSSEIN SAMY WAEL'], ['AMR TAREK SAMY', 'OMAR TAREK SAMY'], ['SAID GAMAL FADY', 'SAYED GAMAL FADY'], ['AHMED HAMED NOUR', 'HAMED AHMED NOUR'],
-    ['MONA SAMY WAEL', 'DINA MONA SAMY'], ['MOHAMED AHMED', 'MOHAMED AHMED ALI'], ['MONA', 'MONA SAMY'], ['MONA SAMY WAEL', 'MONA SAMY TAREK']])   // two everyday names say nothing
+    ['MONA SAMY WAEL', 'DINA MONA SAMY'], ['MOHAMED AHMED', 'MOHAMED AHMED TAREK'], ['MONA', 'MONA SAMY'], ['MONA SAMY WAEL', 'MONA SAMY TAREK']])   // two everyday names say nothing
     assert.ok(!samePerson(a, b) && !samePerson(b, a), `${a} | ${b}`);
 });
 test('your own name is read from what you sent, however it was cut', () => {

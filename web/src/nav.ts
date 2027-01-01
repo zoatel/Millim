@@ -1,12 +1,14 @@
 // Moving between screens the way a phone app does: going back returns to the same place with the same filters,
-// opening something slides in, and a screen under More knows what "back" is called.
+// opening something slides in, and a screen opened by a link in another one knows the way back to it.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-export const TAB_PATHS = ['/', '/activity', '/review', '/budgets', '/more'];
 export const path = () => location.hash.replace(/^#/, '') || '/';
 export const go = (to: string) => { location.hash = to; };
+/** A screen chosen from the list of screens: a fresh start there, with nothing to go back to. */
+export const jump = (to: string) => { if (to === path()) return; chosen = true; go(to); };
+let chosen = false;
 
-// each history entry gets a number, and remembers which screen it was opened from
+// each history entry gets a number, and remembers which screen it was opened from (none: chosen from the list, or Overview)
 interface Entry { k: number; from?: string }
 const stored = (): Entry | null => (typeof history.state?.k === 'number' ? history.state : null);
 history.scrollRestoration = 'manual';
@@ -16,7 +18,6 @@ let last = path();
 const tops = new Map<number, number>();
 const kept = new Map<string, unknown>();
 
-const isRoot = (p: string) => TAB_PATHS.includes(p);
 /** Which way the new screen comes in; cleared once it has, so data arriving later doesn't slide again. */
 let timer = 0;
 function mark(dir: string) {
@@ -32,15 +33,16 @@ export function useRoute() {
     const pop = (e: PopStateEvent) => { swiped = !!(e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition; };
     const change = () => {
       const to = path(), old = stored();
-      let dir = 'push';
-      if (old) { dir = old.k < now.k ? 'pop' : 'push'; now = old; }
+      const back = !!old && old.k < now.k, was = now;
+      if (old) now = old;
       else {
-        now = { k: now.k + 1, from: last };
+        now = { k: now.k + 1, from: chosen || to === '/' ? undefined : last };
         history.replaceState(now, '');
         tops.delete(now.k); for (const key of kept.keys()) if (key.startsWith(`${now.k}:`)) kept.delete(key);
       }
-      mark(swiped ? 'none' : isRoot(to) && isRoot(last) ? 'tab' : isRoot(to) && !old ? 'tab' : dir);
-      swiped = false; last = to;
+      // only a screen opened from another slides in, and out again; the ones in the list are side by side, so they fade
+      mark(swiped ? 'none' : !(back ? was : now).from ? 'tab' : back ? 'pop' : 'push');
+      swiped = chosen = false; last = to;
       setR({ path: to, k: now.k, from: now.from });
     };
     const scroll = () => tops.set(now.k, scrollY);

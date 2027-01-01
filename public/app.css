@@ -62,7 +62,7 @@ ul { padding: 0; list-style: none; }
 button, input, select { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
 svg { display: block; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* the ring is for the keyboard: not after a tap, and not around a whole screen, sheet or card that only starts the reading */
 :root[data-touch] :not(input, select, textarea):focus-visible, [tabindex="-1"]:focus { outline: 0; }
 ::placeholder { color: var(--faint); opacity: 1; }
@@ -82,7 +82,7 @@ svg { display: block; }
 .nav-item.active { background: var(--active); color: var(--text); }
 .nav-count { margin-left: auto; font-size: 12px; color: var(--text); }
 .nav-group { display: block; padding: 22px 10px 6px; font-size: 12px; color: var(--muted); }
-.phone-bar, .tabbar, .pull, .grabber { display: none; }
+.phone-bar, .nav-one, .pull, .grabber { display: none; }
 * { -webkit-tap-highlight-color: transparent; }
 .canvas { padding: 28px var(--pad) 48px; min-width: 0; }
 .screen { max-width: 1232px; display: flex; flex-direction: column; gap: var(--gap); }
@@ -295,7 +295,7 @@ button.set-row:active, a.set-row:active { background: var(--raised); }
 .num-chip button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 50%; }
 
 /* hide amounts (Settings): blurred until pressed */
-.private :is(.figure, .value, .amount, .num:not(.tab-count, .nav-count, .count, input), .strip .sub, .status, .kv dd, .chart text, td) { filter: blur(7px); transition: filter 150ms; }
+.private :is(.figure, .value, .amount, .num:not(.nav-count, .count, input), .strip .sub, .status, .kv dd, .chart text, td) { filter: blur(7px); transition: filter 150ms; }
 .private :is(.figure, .value, .amount, .num, .strip .sub, .status, .kv dd, td):active { filter: none; }
 .private input { filter: none !important; }
 
@@ -334,11 +334,6 @@ button.set-row:active, a.set-row:active { background: var(--raised); }
 .ok-line { color: var(--positive); font-size: 13px; margin-top: 12px; }
 
 /* more (phone) */
-.more-list { padding: 4px var(--card-pad); }
-.more-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; background: none; border: 0; color: inherit; cursor: pointer; font-size: 15px; text-align: left; }
-.more-row + .more-row { border-top: 1px solid var(--rule); }
-.more-row span { flex: 1; }
-.more-row svg { color: var(--muted); }
 
 /* states */
 .skeleton { display: inline-block; background: var(--active); border-radius: 4px; vertical-align: middle; }
@@ -382,7 +377,7 @@ body.sheet-open { overflow: hidden; }
   .strip .cell:nth-child(n + 3) { border-top: 1px solid var(--border); }
 }
 
-/* ---------- phone: the sidebar folds into a top bar and a bottom tab bar ---------- */
+/* ---------- phone: the sidebar folds into a top bar, and one button by the thumb ---------- */
 @media (max-width: 760px) {
   :root { --pad: 16px; --card-pad: 16px; }
   .app { display: block; }
@@ -415,26 +410,33 @@ body.sheet-open { overflow: hidden; }
   .grabber { display: block; position: absolute; top: 7px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--control); }
   .sheet { transition: transform 200ms var(--ease); }
   .sheet-foot { flex-wrap: wrap; padding-bottom: 12px; }
-  /* tab bar: a floating frosted capsule, like the iPhone's own (it truly floats, so it may have a shadow) */
-  .tabbar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; left: 12px; right: 12px; bottom: max(10px, calc(env(safe-area-inset-bottom) - 14px)); z-index: 10; padding: 5px;
-    border-radius: 30px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 28px rgba(0, 0, 0, .12); }
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .tabbar { background: color-mix(in srgb, var(--surface) 62%, transparent); -webkit-backdrop-filter: saturate(180%) blur(22px); backdrop-filter: saturate(180%) blur(22px);
-      border-color: color-mix(in srgb, var(--border) 60%, transparent); }
     .phone-bar.scrolled { background: color-mix(in srgb, var(--ground) 72%, transparent); -webkit-backdrop-filter: saturate(180%) blur(22px); backdrop-filter: saturate(180%) blur(22px); }
   }
-  .tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--muted); min-height: 52px; border-radius: 25px; transition: background 160ms; }
-  .tabbar a.active { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--text) 8%, transparent); }
-  .tabbar { transition: left 220ms var(--ease), right 220ms var(--ease), padding 220ms var(--ease); }
-  .tabbar a { transition: background 160ms, min-height 220ms var(--ease); }
-  .tab-label { display: block; max-width: 100%; max-height: 1.3em; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; transition: max-height 220ms var(--ease), opacity 160ms; }
-  /* scrolling down: icons only, a narrower capsule */
-  .tabbar.compact { left: 48px; right: 48px; padding: 4px; }
-  .tabbar.compact a { min-height: 40px; }
-  .tabbar.compact .tab-label { max-height: 0; opacity: 0; }
-  .select-bar { bottom: calc(max(10px, calc(env(safe-area-inset-bottom) - 14px)) + 72px); }
-  .tab-icon { position: relative; }
-  .tab-count { position: absolute; top: -4px; left: 14px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--primary); color: var(--primary-ink); font-size: 11px; line-height: 17px; text-align: center; font-weight: 600; }
+  /* the navigation: a button that says where you are, and every screen in one list above it */
+  :root { --low: max(16px, calc(env(safe-area-inset-bottom) - 10px)); }
+  .nav-one { display: block; position: fixed; right: 16px; bottom: var(--low); z-index: 12; }
+  .mark { flex: none; width: 24px; height: 24px; } .mark text { font-family: var(--font); font-variant-numeric: tabular-nums; }
+  .nav-button { --hole: var(--primary); position: relative; display: flex; align-items: center; height: 60px; padding: 0 24px 0 20px; border: 0; border-radius: 30px; background: var(--primary); color: var(--primary-ink);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, .24); font-size: 17px; font-weight: 600; cursor: pointer; touch-action: manipulation; transition: padding 260ms var(--ease), transform 200ms var(--ease); }
+  .nav-button:active { transform: scale(.96); } .nav-button .mark { width: 26px; height: 26px; }
+  .nav-name { display: grid; grid-template-columns: 1fr; white-space: nowrap; transition: grid-template-columns 260ms var(--ease), opacity 200ms; } .nav-name > span { min-width: 0; overflow: hidden; padding-left: 11px; animation: appear 240ms; }
+  /* scrolling down: only its picture, so the amounts on the right can be read */
+  .compact .nav-button { padding: 0 17px; } .compact .nav-name { grid-template-columns: 0fr; opacity: 0; } .compact .nav-name > span { padding-left: 0; }
+  .nav-badge { display: grid; place-items: center; min-width: 22px; min-height: 22px; padding: 0 6px; border-radius: 11px; background: #c4242a; color: #fff; font-size: 12px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .nav-button .nav-badge { position: absolute; top: -5px; right: 6px; box-shadow: 0 0 0 2px var(--ground); transition: right 260ms var(--ease); } .compact .nav-button .nav-badge { right: -4px; }
+  .nav-dim { position: fixed; inset: 0; background: var(--scrim); opacity: 0; visibility: hidden; touch-action: none; transition: opacity 240ms, visibility 240ms; }
+  .nav-list { --hole: var(--surface); position: absolute; right: 0; bottom: 74px; width: min(358px, calc(100vw - 32px)); max-height: calc(100svh - 74px - var(--low) - env(safe-area-inset-top) - 12px); overflow-y: auto; overscroll-behavior: contain;
+    display: flex; flex-wrap: wrap; padding: 10px; border-radius: 26px; background: var(--surface); box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
+    opacity: 0; visibility: hidden; transform: scale(.7); transform-origin: 86% 100%; transition: opacity 160ms, transform 240ms var(--ease), visibility 160ms; }
+  .open :is(.nav-dim, .nav-list) { opacity: 1; visibility: visible; } .open .nav-list { transform: none; transition-duration: 200ms, 280ms, 0s; }
+  /* two side by side; with large text, a name that doesn't fit takes a row of its own */
+  .nav-list a { flex: 0 0 50%; min-width: max-content; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 12px; border-radius: 16px; font-weight: 500; transition: background 140ms; } .nav-list a:focus-visible { outline-offset: -2px; }
+  .nav-list a.on { background: color-mix(in srgb, var(--text) 8%, transparent); } .nav-list :is(a:active, a.under) { background: color-mix(in srgb, var(--text) 14%, transparent); transition-duration: 0s; }
+  @media (max-width: 360px) { .nav-list { width: calc(100vw - 20px); right: -6px; padding: 8px; } .nav-list a { gap: 8px; padding: 0 6px; } }
+  .nav-list :is(.nav-badge, .nav-new) { margin-left: auto; } .nav-new { color: var(--link); font-size: 13px; font-weight: 600; }
+  /* choosing payments for a group is a task of its own: its bar takes the button's place */
+  .app:has(.select-bar) .nav-one { display: none; } .select-bar { bottom: var(--low); }
   h1 { font-size: 22px; line-height: 28px; }
   .title-row { align-items: flex-start; flex-direction: column; gap: 8px; }
   
@@ -572,8 +574,6 @@ button.cat { cursor: pointer; }
 /* settings, more, setup */
 .set-status, .set-list { border-color: transparent; } .set-row { min-height: 54px; padding-left: 18px; } .set-row + .set-row::before { left: 18px; }
 .set-group { margin-top: 14px; } .set-group h2 { font-size: 14px; margin-left: 18px; margin-bottom: 8px; }
-.more-list { padding: 6px var(--card-pad); } .more-row { min-height: 66px; } .more-row .ic { flex: none; } .more-row .ic svg { color: inherit; }
-.more-row { padding: 8px 0; } .more-row .sub { white-space: normal; } .more-row span.ic, .more-row .name, .more-row .sub { flex: none; } .more-row .tx-main { flex: 1; }
 .signin-box { border-color: transparent; border-radius: 22px; }
 .steps { list-style: none; padding: 0; gap: 0; } .steps > li + li { border-top: 1px solid var(--rule); }
 .phone-only { display: none; }
@@ -628,13 +628,13 @@ button.cat { cursor: pointer; }
 
 /* ==================== how it feels: movement, touch and feedback (2026-12-27) ==================== */
 button, a, label, summary, select { touch-action: manipulation; }
-button, summary, .tabbar a, .more-row, .set-row { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-:focus-visible { border-radius: 8px; }
+button, summary, .nav-one, .set-row { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+:where(:focus-visible) { border-radius: 8px; } /* only where there are no corners yet: a round button stays round */
 
 /* a pressed row lights up at once and fades when you let go */
-.tx, .person-row, .cat, .more-row { position: relative; isolation: isolate; }
-:is(button.tx, .person-row, button.cat, .more-row)::after { content: ""; position: absolute; inset: 1px -10px; z-index: -1; border-radius: 14px; background: var(--raised); opacity: 0; transition: opacity 260ms; }
-:is(button.tx, .person-row, button.cat, .more-row):active::after, button.tx.picked::after { opacity: 1; transition-duration: 0s; }
+.tx, .person-row, .cat { position: relative; isolation: isolate; }
+:is(button.tx, .person-row, button.cat)::after { content: ""; position: absolute; inset: 1px -10px; z-index: -1; border-radius: 14px; background: var(--raised); opacity: 0; transition: opacity 260ms; }
+:is(button.tx, .person-row, button.cat):active::after, button.tx.picked::after { opacity: 1; transition-duration: 0s; }
 .set-row, .notice, .quiet-row, .more-btn, .fold summary { transition: background 260ms, opacity 260ms; }
 button.set-row:active, a.set-row:active { transition-duration: 0s; }
 .notice:active { background: var(--raised); transition-duration: 0s; }
@@ -733,18 +733,18 @@ input[role="switch"]:checked { background: var(--switch-on, #2f9e62); } input[ro
   .sheet { animation: rise 340ms cubic-bezier(.2, .9, .25, 1); transition: transform 260ms var(--ease); }
   .scrim.typing .sheet { max-height: 100%; padding-bottom: 0; }
   .sheet-head { padding-right: 20px; }
-  .toast { bottom: calc(max(10px, calc(env(safe-area-inset-bottom) - 14px)) + 76px); }
+  .toast { bottom: calc(var(--low) + 74px); }
   /* over a sheet it comes from the top, where it covers nothing you're about to press */
   body.sheet-open .toast { top: calc(env(safe-area-inset-top) + 12px); bottom: auto; animation-name: toast-down; }
   .set-row .segmented.compact button { padding: 0 12px; }
 
-  /* going somewhere slides in, coming back slides the other way; tabs only fade */
+  /* going somewhere slides in, coming back slides the other way; a screen chosen from the list only fades */
   :root[data-nav="push"] .screen:not(:has(.scrim)) { animation: push 260ms var(--ease); }
   :root[data-nav="pop"] .screen:not(:has(.scrim)) { animation: pull 260ms var(--ease); }
   :root[data-nav="tab"] .screen:not(:has(.scrim)) { animation: appear 160ms; }
   .canvas { overflow-x: clip; }
 
-  /* a screen under More: "‹ More" stays in reach at the top */
+  /* a screen opened from another one: the way back stays in reach at the top */
   .deep .canvas { padding-top: 52px; }
   .deep .phone-bar { min-height: calc(44px + env(safe-area-inset-top)); }
   .deep .pull { margin: calc(44px + env(safe-area-inset-top)) 0 -44px; }
@@ -753,11 +753,6 @@ input[role="switch"]:checked { background: var(--switch-on, #2f9e62); } input[ro
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .deep .phone-bar.lifted { background: color-mix(in srgb, var(--ground) 72%, transparent); -webkit-backdrop-filter: saturate(180%) blur(22px); backdrop-filter: saturate(180%) blur(22px); }
   }
-
-  /* the tab bar's highlight slides to the tab you choose */
-  .tabbar::before { content: ""; position: absolute; z-index: -1; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 5); border-radius: 25px; background: color-mix(in srgb, var(--text) 8%, transparent); transform: translateX(calc(var(--i) * 100%)); transition: transform 320ms var(--ease), top 220ms var(--ease), bottom 220ms var(--ease); }
-  .tabbar.compact::before { top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 5); }
-  .tabbar a, .tabbar a.active { background: none; } .tabbar a svg { transition: transform 200ms var(--ease); } .tabbar a:active svg { transform: scale(.86); }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
 
@@ -786,7 +781,7 @@ button.tied { width: 100%; margin: 4px 0 8px; color: inherit; text-align: left; 
 .act-bar { --under: var(--ground); position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding: 20px 0 16px; background: linear-gradient(to top, var(--under) 76%, transparent); pointer-events: none; } .act-bar .btn { pointer-events: auto; } .act-bar .btn.ghost:only-child { margin-right: auto; }
 .setup-box .act-bar { --under: var(--surface); } .setup-box :is(.name-places, .card.one) { margin-top: 6px; } .setup-box :is(.card.one, .name-places > .card) { padding: 0; border: 0; background: none; border-radius: 0; } .setup-box .name-places > .card + .card { margin-top: 8px; }
 @media (max-width: 760px) {
-  .flow .tabbar { display: none; }
+  .flow .nav-one { display: none; }
   .flow .canvas { display: flex; flex-direction: column; min-height: calc(100svh - env(safe-area-inset-top)); padding-bottom: 0; } .flow .screen, .flow .name-places { flex: 1; }
   .act-bar { margin: auto calc(-1 * var(--pad)) 0; padding: 20px var(--pad) calc(14px + env(safe-area-inset-bottom)); } .setup-box .act-bar { margin-inline: -22px; padding: 20px 22px 14px; }
   .act-bar .btn { flex: 1; } .act-bar .btn.ghost { flex: 0 1 34%; } .act-bar .btn:not(.primary, .ghost) { background: var(--surface); border-color: transparent; } .setup-box .act-bar .btn:not(.primary, .ghost) { background: var(--field); }

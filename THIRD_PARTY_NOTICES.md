@@ -26,6 +26,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Solar (icons in the phone's navigation, in `public/app.js`)
+
+Ten icons from the Solar icon set by 480 Design: https://www.figma.com/community/file/1166831539721848736
+
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Changed for Millim: the numbers in the drawings are rounded.
+
 ## Lucide (icons, in `public/app.js`)
 
 ISC License

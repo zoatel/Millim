@@ -1,6 +1,16 @@
 {
   "changes": [
     {
+      "version": 7,
+      "date": "2027-01-01",
+      "what": [
+        "On a phone, one button at the bottom right takes the place of the bar. It says where you are, and opens every screen in one list",
+        "Quicker still: hold the button, slide to a screen and let go",
+        "New icons, and two show your own numbers: how many payments wait in Review, and how much of your budget is used",
+        "A screen opened from another one has a way back to it at the top"
+      ]
+    },
+    {
       "version": 6,
       "date": "2027-01-01",
       "what": [

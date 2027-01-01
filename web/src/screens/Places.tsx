@@ -1,7 +1,7 @@
 // Places — "What is each place called, and what does it count as?" Your name for a place applies to every
 // transaction from it, past and future (closed months too). Several names can be merged into one place.
 import { useState } from 'preact/hooks';
-import { go, useKept } from '../nav.ts';
+import { go, jump, useKept } from '../nav.ts';
 import { ChevronRight, Search, Store, X } from 'lucide-preact';
 import { api, type Place, type PlaceList } from '../api.ts';
 import { NamePlaces, PLACE_CATEGORIES, toName, toNameWords } from '../namePlaces.tsx';
@@ -14,7 +14,7 @@ import { CatField, Empty, EmptyLine, ErrorLine, Fold, Rows, Sheet, SkeletonRows,
 export const NameScreen = ({ find }: { find?: boolean }) => (
   <div class="screen narrow">
     <header class="title-row"><h1>Sort your places</h1></header>
-    <NamePlaces find={find} done="Done" onDone={() => (history.state?.from ? history.back() : go('/places'))} />
+    <NamePlaces find={find} done="Done" onDone={() => (history.state?.from ? history.back() : jump('/places'))} />
   </div>
 );
 

@@ -85,7 +85,7 @@ aren't in it: in a new Millim, connect your iPhone again.
 
 ## Updating
 
-When there's a new version, Millim says so in **More** and **Settings**. Tap **New version of Millim** to see what's in it,
+When there's a new version, Millim says so beside **Settings**, in the list of screens. Tap **New version of Millim** to see what's in it,
 then **Update**. Nothing changes until you tap, and your data stays as it is.
 
 The first time, it asks for a private link that lets it start its own update. It takes a minute, also on a phone:

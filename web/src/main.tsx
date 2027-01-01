@@ -1,10 +1,11 @@
 // Millim web app: shell, routes, sign-in.
 import { Fragment, render, type ComponentChildren } from 'preact';
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks';
-import { ChartColumn, CreditCard, ChevronLeft, ChevronRight, Ellipsis, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
+import { ChartColumn, CreditCard, ChevronLeft, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
 import { allLoaded, api, forget, getToken, openLast, setToken, type Summary } from './api.ts';
-import { go, useRoute } from './nav.ts';
-import { ErrorLine, still, useApi } from './ui.tsx';
+import { go, jump, useRoute } from './nav.ts';
+import { NavButton } from './navButton.tsx';
+import { ErrorLine, useApi } from './ui.tsx';
 import { cairoToday, MONTHS } from './format.ts';
 import { Overview } from './screens/Overview.tsx';
 import { Activity } from './screens/Activity.tsx';
@@ -24,10 +25,9 @@ import { canAddHome } from './device.ts';
 import { AddHome } from './setupParts.tsx';
 import { config, hasCard, isSetUp, useConfig, type AppConfig } from '../../src/config.ts';
 import { sayAfterReload } from './copy.tsx';
-import { useUpdate } from './update.tsx';
 import { Setup, SignIn } from './screens/Setup.tsx';
 
-// Sidebar groups; the phone's tab bar shows the first four and "More".
+// Every screen: in groups in the sidebar, and in one list behind the button on a phone (navButton.tsx, with pictures of its own).
 const NAV = [
   { path: '/', name: 'Overview', icon: LayoutDashboard, group: '' },
   { path: '/activity', name: 'Activity', icon: List, group: '' },
@@ -44,24 +44,6 @@ const NAV = [
 ];
 /** The screens this setup has: no credit card, no Credit card screen. */
 const screens = () => NAV.filter(n => n.path !== '/card' || hasCard());
-const TABS = [...NAV.slice(0, 4), { path: '/more', name: 'More', icon: Ellipsis, group: '' }];
-
-const HINTS: Record<string, string> = { '/card': "What's due, and your installments", '/subscriptions': 'What repeats, and what it costs', '/investments': 'What your shares are worth', '/people': 'Friends, family and new names', '/places': 'Shop names and categories',
-  '/history': 'Every month side by side', '/statements': "Add the bank's PDFs", '/settings': 'Salary, accounts, theme' };
-const TINT: Record<string, number> = { '/card': 268, '/subscriptions': 255, '/investments': 152, '/people': 14, '/places': 40, '/history': 212, '/statements': 190 };
-function More() {
-  const newer = !!useUpdate()?.fresh.length;
-  const groups = ['Your money', 'Records', 'App'].map(g => screens().filter(n => n.group === g));
-  return (
-    <div class="screen narrow">
-      <header class="title-row"><h1>More</h1></header>
-      {groups.map(g => <section class="card more-list" key={g[0].path}>
-        {g.map(n => <a key={n.path} href={`#${n.path}`} class="more-row"><span class={`ic${TINT[n.path] ? '' : ' plain'}`} style={{ '--h': TINT[n.path] ?? 0 } as Record<string, number>}><n.icon size={18} strokeWidth={1.8} aria-hidden="true" /></span>
-          <span class="tx-main"><span class="name">{n.name}</span><span class="sub">{n.path === '/settings' && newer ? 'A new version of Millim is ready' : HINTS[n.path]}</span></span><ChevronRight size={16} aria-hidden="true" /></a>)}
-      </section>)}
-    </div>
-  );
-}
 
 /** The product's mark: the pace meter itself — a track, its fill, and today's tick. */
 function Mark() {
@@ -84,7 +66,7 @@ function App() {
   }, []);
   useEffect(sayAfterReload, []);
   usePhoneGestures();
-  const month = useToday().slice(0, 7);
+  const month = useToday().slice(0, 7), m = summary.data, used = m ? (m.target > 0 ? m.spent / m.target : null) : undefined; // how much of the budget, or of a usual month
   const { scrolled, lifted, compact } = useScrolled();
   useEffect(() => { applyPrefs(); const m = matchMedia('(prefers-color-scheme: dark)'); m.addEventListener('change', applyPrefs); return () => m.removeEventListener('change', applyPrefs); }, []);
 
@@ -100,23 +82,20 @@ function App() {
     : base === '/subscriptions' ? <Subscriptions />
     : base === '/investments' ? <Investments onChange={refreshCount} />
     : base === '/statements' ? <Statements onDone={refreshCount} />
-    : base === '/more' ? <More />
     : <Overview go={go} />;
-  const active = screens().find(n => n.path === base) ?? (base === '/more' ? TABS[4] : NAV[0]);
-  const activeTab = TABS.includes(active) ? active : TABS[4];
-  // a screen that isn't one of the tabs can go back to where it was opened from
-  const deep = !TABS.some(t => t.path === r) && active !== NAV[0];
-  const nameOf = (p: string) => (p === '/more' ? 'More' : NAV.find(n => n.path === '/' + (p.split('/')[1] ?? ''))?.name ?? 'Back');
-  // a task with steps of its own, like sorting places: the tab bar makes room for what to do next
+  const active = screens().find(n => n.path === base) ?? NAV[0];
+  // a task with steps of its own, like sorting places: the navigation makes room for what to do next
   const flow = (base === '/places' && !!arg) || (base === '/people' && arg === 'meet');
-  const back = flow ? (from === '/review' ? 'Review' : from === '/' ? 'Overview' : active.name) : from && nameOf(from) !== active.name ? nameOf(from) : base === '/activity' ? 'Overview' : 'More';
+  // a screen opened by a link in another one can go back there; one chosen from the list of screens has nowhere to go back to
+  const deep = flow || (!!from && active !== NAV[0]);
+  const back = (from && NAV.find(n => n.path === '/' + (from.split('/')[1] ?? ''))?.name) ?? (flow ? active.name : 'Overview');
   // the browser's tab and a screen reader say where you are; what was pressed to get here is gone, so the keyboard starts at the new screen
   const canvas = useRef<HTMLElement>(null), first = useRef(true);
   useEffect(() => {
     document.title = active === NAV[0] ? 'Millim' : `${active.name} · Millim`;
     if (first.current) first.current = false; else if (!document.activeElement || document.activeElement === document.body) canvas.current?.focus({ preventScroll: true });
   }, [k, active]);
-  const goBack = () => (from ? history.back() : go(base === '/activity' ? '/' : flow ? base : '/more'));
+  const goBack = () => (from ? history.back() : jump(base));
 
   return (
     <div class={`app${deep ? ' deep' : ''}${flow ? ' flow' : ''}`}>
@@ -142,16 +121,7 @@ function App() {
       <div class="pull" aria-hidden="true"><span /></div>
       <main class="canvas" ref={canvas} tabIndex={-1}><Safe key={k}>{screen}</Safe></main>
 
-      <nav class={`tabbar${compact ? ' compact' : ''}`} aria-label="Main" style={{ '--i': TABS.indexOf(activeTab) } as Record<string, number>}>
-        {TABS.map(n => (
-          <a key={n.path} href={`#${n.path}`} class={n === activeTab ? 'active' : ''} aria-current={n === activeTab ? 'page' : undefined}
-            aria-label={n.path === '/review' && reviewCount ? `Review, ${reviewCount} waiting` : undefined}
-            onClick={e => { if (n === activeTab && base === n.path) { e.preventDefault(); scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' }); } }}>
-            <span class="tab-icon"><n.icon size={21} strokeWidth={n === activeTab ? 2.1 : 1.6} aria-hidden="true" />{n.path === '/review' && !!reviewCount && <span class="tab-count num">{reviewCount}</span>}</span>
-            <span class="tab-label">{n.name}</span>
-          </a>
-        ))}
-      </nav>
+      <NavButton screens={screens()} active={active} path={r} compact={compact} review={summary.data?.review} used={used} />
     </div>
   );
 }
@@ -159,7 +129,7 @@ function App() {
 /**
  * scrolled: the screen's title has gone under the phone's top bar.
  * lifted: anything at all has, so the bar with the back button frosts over.
- * compact: scrolling down a long screen, so the tab bar shrinks to its icons (back as soon as you scroll up), like iOS 26.
+ * compact: scrolling down a long screen, so the navigation button shrinks to its picture, out of the way of the amounts (back as soon as you scroll up).
  */
 function useScrolled() {
   const [s, setS] = useState({ scrolled: false, lifted: false, compact: false });

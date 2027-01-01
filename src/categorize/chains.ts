@@ -1,6 +1,6 @@
 /**
  * Chains and services that everyone shares, by category. A person's own places (a canteen, a local shop) never belong here:
- * they are place rules in the database (More → Places).
+ * they are place rules in the database (Places).
  *
  * One chain is "Name" or "Name: spelling, spelling", and ; or a new line ends it. A spelling matches whole words, and spaces
  * and punctuation don't matter ("cook door" is also COOKDOOR and COOK-DOOR). Marks before a spelling:
