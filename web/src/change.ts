@@ -77,7 +77,7 @@ export async function saveChange(e: Entry, to: { category: string; label?: strin
   // about this payment alone. One that was asked about also needs its answer, unless the place's new category is the answer;
   // and one you changed by itself before keeps that change, whatever its place becomes, unless it's changed too.
   const mine = !all || !!e.fixBase;
-  const own = { ...((mine && moved) || (e.needsReview && !(all && moved)) ? { category: to.category } : {}), ...(mine && renamed ? { label } : {}),
+  const own = { ...((mine && moved) || (e.needsReview && !(all && moved)) ? { category: to.category } : {}), ...(mine && renamed ? { label } : {}), ...(moved && to.category === 'Transfer' ? { type: 'transfer' } : {}),
     ...(to.oneOff !== undefined && to.oneOff !== !!e.oneOff ? { oneOff: to.oneOff } : {}) };
   if (Object.keys(own).length) {
     await api('review', { body: { ...at, ...own } });

@@ -31,7 +31,7 @@ async function start(o: Parameters<typeof startServer>[0] & { cards?: boolean; a
   if (o.cards !== false) await post('config', CARDS);
   return { s, get, post, sms };
 }
-const SCREENS = ['summary', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'card', 'card/purchases', 'household/deposits', 'entries', 'config', 'settings', 'close/inputs', 'copy', 'update'];
+const SCREENS = ['summary', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'card', 'card/purchases', 'household/deposits', 'entries', 'config', 'settings', 'close/inputs', 'report', 'copy', 'update'];
 const screens = async (s: Server) => { for (const p of SCREENS) { const r = await s.call('GET', p); assert.equal(r.status, 200, `${p}: ${JSON.stringify(r.j)}`); } };
 const quiet = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error; console.error = () => {}; try { return await f(); } finally { console.error = e; } };
 

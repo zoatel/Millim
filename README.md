@@ -19,7 +19,8 @@ behind it and no shared server: your data is in your account, and this project n
 - **Your history from day one.** Add your CIB statements and Millim checks every line against the bank's own totals.
 - **The charges the bank doesn't text you about:** fees, interest, your salary, the card bill.
 - **Shops sorted for you.** Each one gets its category, and its branches and spellings become one place.
-- **Fair numbers.** What friends pay back isn't income, and moving money between your accounts isn't spending.
+- **Fair numbers.** What friends pay back isn't income, and moving money between your accounts isn't spending. Millim suggests
+  who your friends and family are, and you confirm it once.
 - **Your credit card:** what to pay and by when, the next bill so far, and your installments.
 - Also: budgets, subscriptions, shares on the Egyptian Exchange, and a widget for the Home Screen and the Lock Screen.
 
@@ -48,7 +49,7 @@ A computer makes the first two steps easier.
 
 Enter your password and choose your statement PDFs, all at once. Millim fills in your accounts from them. You check that
 they're right, say what's in the account today, and tap which deposit is your salary. Then Millim sorts your shops by
-itself, and asks only about the few it can't tell. No statements? You can start without them and add them later.
+itself, suggests who your friends and family are, and asks only about the few it can't tell. No statements? You can start without them and add them later.
 
 ### 3. Connect your iPhone
 
@@ -72,6 +73,9 @@ bank's are saved. Codes, ads and chats are thrown away.
 - **Statements** are read on your device. The PDF isn't uploaded; only its transactions are saved.
 - **Signing in:** each device gets its own key, and five wrong passwords lock signing in for 15 minutes.
 - **Share prices,** if you add shares, come from TradingView. Only the names of the shares are sent.
+- **People's names** from your transfers never leave your Millim. Your own device works out who's who.
+- **Reports:** nothing is reported by itself. **Settings → Help improve Millim** writes a report of what couldn't be read, with
+  only the bank's own words in it: no names, numbers or amounts. You read it, and you decide whether to send it.
 - **New versions:** the app looks at a public file here on GitHub, at most once a day. Nothing about you is sent.
 - Millim can't move money. It never asks for your bank password, so never enter it anywhere here.
 
@@ -113,10 +117,11 @@ update from Settings.
   a new value, and deploy. Your data and signed-in devices stay.
 - **No notification after a payment.** See [the iPhone guide](docs/iphone-setup.md#when-something-doesnt-work).
 - **A statement is refused.** Millim says why: it only uses one that matches the bank's own totals. Download it again from
-  CIB Online Banking.
+  CIB Online Banking. If it's refused again, tap **Help Millim read this** under the file, and send the report.
 - **A balance is wrong.** Type the one in the CIB app in **Settings → Fix a balance**.
-- **Millim can't read a message.** It's saved all the same. Please [open an issue](https://github.com/zoatel/Millim/issues).
-  **Issues are public:** change the names, card numbers and amounts first, and never attach a statement.
+- **Millim can't read a message, or gets something wrong.** The message is saved all the same. Open **Settings → Help improve
+  Millim**, and paste the report in [a new issue](https://github.com/zoatel/Millim/issues/new). **Issues are public:** send the
+  report, never the message or the statement itself.
 
 ## If you stop using it
 

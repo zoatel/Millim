@@ -4,8 +4,9 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Lock } from 'lucide-preact';
-import { api, checkToken, setToken, type PlaceList } from '../api.ts';
+import { api, checkToken, setToken, type People, type PlaceList } from '../api.ts';
 import { NamePlaces, toName } from '../namePlaces.tsx';
+import { Meet, strangers } from '../meet.tsx';
 import { choiceId, firstPick, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
 import { cairoToday, cur, money, monthName, whole } from '../format.ts';
 import { config, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
@@ -113,6 +114,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const [settled, setSettled] = useState(was.draft.settled ?? false);
   const [filled, setFilled] = useState(was.draft.filled ?? '');   // what was filled in from the statements: only done again when they say something else
   const [added, setAdded] = useState<{ count: number; months: string[] } | null>(null);
+  const [names, setNames] = useState<'places' | 'people'>('places'), [meet, setMeet] = useState(false);   // step 4 is the places, then the people
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -197,9 +199,10 @@ export function Setup({ onDone }: { onDone: () => void }) {
     const next = await api<AppConfig>('config', { body: { accounts } });
     localStorage.setItem('millim.config', JSON.stringify(next)); localStorage.setItem('millim.start', '1'); useConfig(next);
     forgetDraft();
-    // with a history, the places in it that Millim doesn't know come next
-    const todo = months.length ? toName(await api<PlaceList>('places').catch(() => undefined)) : undefined;
-    to(todo && todo.fresh + todo.places + todo.same ? 4 : 5);
+    // with a history, the places and the people in it that Millim doesn't know come next
+    const [places, people] = months.length ? await Promise.all([api<PlaceList>('places').catch(() => undefined), api<People>('people').catch(() => undefined)]) : [];
+    const todo = toName(places), some = strangers(people), sort = todo.fresh + todo.places + todo.same > 0, meet = some.guesses.length + some.ask.length > 0;
+    setNames(sort ? 'places' : 'people'); setMeet(meet); to(sort || meet ? 4 : 5);
   });
   const back = (n: number) => <button type="button" class="btn" disabled={busy} onClick={() => to(n)}>Back</button>;
 
@@ -265,9 +268,14 @@ export function Setup({ onDone }: { onDone: () => void }) {
       <div class="row-actions">{back(2)}<button class="btn primary" disabled={busy || [balance, owed, salary.which === 'other' ? salary.amount : 0].some(Number.isNaN)} onClick={finish}>{busy ? (has ? 'Building your history…' : 'Saving…') : 'Continue'}</button></div>
     </Frame>
   );
+  if (step === 4 && names === 'people') return (
+    <Frame step={4} of={of} title="Your people" sub="Friends and family you send money to, and get money from.">
+      <Meet done="Continue" onDone={() => to(5)} />
+    </Frame>
+  );
   if (step === 4) return (
     <Frame step={4} of={of} title="Your places" sub={config().sorting.ai ? 'The AI in your own Cloudflare account sorts them. It only gets their names.' : 'What each shop you paid is.'}>
-      <NamePlaces done="Continue" onDone={() => to(5)} />
+      <NamePlaces done="Continue" onDone={() => { if (!meet) { to(5); return; } setNames('people'); scrollTo(0, 0); }} />
     </Frame>
   );
   return (

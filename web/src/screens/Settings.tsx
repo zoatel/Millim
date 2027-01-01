@@ -7,6 +7,7 @@ import { api, clearToken, type Summary } from '../api.ts';
 import { cairoToday, cur, dayShort, MINUS, money, MONTHS, shortDate, time, whole } from '../format.ts';
 import { ask, ErrorLine, Fold, Seg, Sheet, Skeleton, toast, useApi } from '../ui.tsx';
 import { DownloadSheet, RestoreSheet } from '../copy.tsx';
+import { ReportSheet } from '../report.tsx';
 import { UpdateSheet, useUpdate } from '../update.tsx';
 import { canAddHome, startAddHome } from '../device.ts';
 import { allTyped, AmountBox, cardLacks, ConnectPhone, closesOn, DaySelect, DigitChips, NumField, ordinal } from '../setupParts.tsx';
@@ -22,7 +23,7 @@ interface SettingsData {
   unknownCards?: { last4: string; count: number }[]; lastSms: string | null; lastCopy?: string | null; coverage: Record<string, string>; pricesAt: string | null;
   anchors: Record<'current' | 'credit', { at: string; value: number } | null>;
 }
-type Open = { kind: 'update' } | { kind: 'download' } | { kind: 'restore' } | { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'sorting' } | { kind: 'prices' } | { kind: 'phone' } | null;
+type Open = { kind: 'update' } | { kind: 'download' } | { kind: 'restore' } | { kind: 'salary' } | { kind: 'oneOff' } | { kind: 'balance' } | { kind: 'bank' } | { kind: 'account'; id: string } | { kind: 'household' } | { kind: 'fees' } | { kind: 'guess' } | { kind: 'sorting' } | { kind: 'prices' } | { kind: 'phone' } | { kind: 'report' } | null;
 
 const THEMES: { id: Theme; name: string }[] = [{ id: 'system', name: 'Auto' }, { id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }];
 const when = (at: string) => `${dayShort(at.slice(0, 10), cairoToday()).replace(/^(Today|Yesterday)/, w => w.toLowerCase())}${time(at) ? ` ${time(at)}` : ''}`;
@@ -104,12 +105,14 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
       </Fold></div></section>
 
       <SetGroup>
+        <SetRow label="Help improve Millim" value="" onClick={() => setOpen({ kind: 'report' })} />
         {update && !newer && <SetRow label="Version" value="Up to date" onClick={() => setOpen({ kind: 'update' })} />}
         <button class="set-row danger" onClick={async () => { if (await ask({ title: 'Sign out on this device?', text: 'You need your password or token to sign in again. Your data stays on your server.', yes: 'Sign out', danger: true })) { clearToken(); location.reload(); } }}>
           <span class="set-label">Sign out</span></button>
       </SetGroup>
 
       {open?.kind === 'update' && update && <UpdateSheet u={update} onClose={() => setOpen(null)} onDownload={() => setOpen({ kind: 'download' })} />}
+      {open?.kind === 'report' && <ReportSheet onClose={() => setOpen(null)} />}
       {open?.kind === 'download' && <DownloadSheet onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'restore' && <RestoreSheet onClose={() => setOpen(null)} onDownload={() => setOpen({ kind: 'download' })} />}
       {open?.kind === 'salary' && fresh && s && <SalarySheet s={s} onClose={() => setOpen(null)} onSaved={saved} />}

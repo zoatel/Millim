@@ -1,6 +1,16 @@
 {
   "changes": [
     {
+      "version": 5,
+      "date": "2027-01-01",
+      "what": [
+        "People: Millim suggests who your friends and family are, and you confirm them in one list",
+        "Money you move to your own account at another bank doesn't count as spending",
+        "Names written another way, or in Arabic and English, are found to be the same person",
+        "Help improve Millim, in Settings: a report of what it couldn't read, without names, numbers or amounts. You read it, and only you can send it"
+      ]
+    },
+    {
       "version": 4,
       "date": "2026-12-31",
       "what": [

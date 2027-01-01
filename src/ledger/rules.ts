@@ -13,9 +13,10 @@ export interface PersonRule {
    * wallet = your own wallet app (moving money, not spending)
    * family = parents and siblings (household paybacks, family income)
    * friend = trusted friend: money they send you is paying you back, not income
+   * own    = your account at another bank (money you move, not spending or income)
    * other  = a known person with no special treatment (their transfers stay income / spending)
    */
-  as: 'wallet' | 'family' | 'friend' | 'other'; // other = just a name (renamed / merged), no effect on the money
+  as: 'wallet' | 'family' | 'friend' | 'own' | 'other'; // other = just a name (renamed / merged), no effect on the money
   label: string;
   category?: string;                     // what money sent to them is usually for (wallets)
   tags?: string[];                       // your own labels: "uni", "work", "football"…
@@ -50,6 +51,7 @@ export interface PlaceRule {
   amount?: number;                       // only charges of exactly this amount (APPLE.COM at 999.99 = one subscription)
   by?: 'ai';                             // sorted by Millim, not by you (src/categorize/ai.ts). Changing anything makes it yours
   maybe?: string[];                      // ...and when it couldn't tell: what it might be
+  was?: string;                          // the category the AI gave it, when you changed that: for the report (src/report.ts)
 }
 
 /**
@@ -65,7 +67,7 @@ export interface EntryGroup {
   entries: { date: string; time?: string; amount: number }[];
 }
 
-export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[]; installments?: ManualPlan[]; apart?: string[]; salaryFrom?: PayFrom } // salaryFrom: who pays you, when the bank doesn't say (salary.ts); apart: places you said are not the same (similar.ts)
+export interface Rules { people: PersonRule[]; overrides: Override[]; places?: PlaceRule[]; groups?: EntryGroup[]; householdCash?: CashPayback[]; installments?: ManualPlan[]; apart?: string[]; skipped?: string[]; salaryFrom?: PayFrom } // skipped: names you didn't want to be asked about (who.ts); salaryFrom: who pays you, when the bank doesn't say (salary.ts); apart: places you said are not the same (similar.ts)
 
 export const NO_RULES: Rules = { people: [], overrides: [], places: [] };
 
@@ -118,6 +120,8 @@ export function personFor(rules: Rules, name?: string): PersonRule | undefined {
 /** Categories an InstaPay transfer with a person can end up in (before netting / household). */
 export const PERSON_CATEGORIES = new Set(['Received via InstaPay', 'Paid back by friends', 'Sent via InstaPay', 'Family', 'Wallet top-ups', 'Bills & Phone']);
 
+/** "To my other account" */
+export const toOwn = (label: string) => `To ${label.replace(/^My /, 'my ')}`;
 /**
  * Classify one InstaPay transfer with a person by the CURRENT rules. Works from scratch on entries
  * that were classified before (e.g. frozen months), so adding or removing a friend re-classifies the past too.
@@ -129,12 +133,14 @@ export function classifyPerson(e: Entry, rules: Rules): void {
   const who = personFor(rules, name);
   const display = who?.label ?? titleCase(bareName(name));
   if (incoming) {
-    if (who?.as === 'wallet') Object.assign(e, { type: 'transfer', amount, category: 'Transfer', merchant: `From ${who.label}` });
+    if (who?.as === 'wallet' || who?.as === 'own') Object.assign(e, { type: 'transfer', amount, category: 'Transfer', merchant: `From ${who.as === 'own' ? who.label.replace(/^My /, 'my ') : who.label}` });
     else if (who?.as === 'family') Object.assign(e, { type: 'income', amount, category: 'Family', merchant: display });
     else if (who?.as === 'friend') Object.assign(e, { type: 'expense', amount: -amount, category: 'Paid back by friends', merchant: display });
     else Object.assign(e, { type: 'income', amount, category: 'Received via InstaPay', merchant: display });
   } else {
-    if (who?.as === 'wallet') Object.assign(e, { category: who.category ?? 'Wallet top-ups', merchant: `${who.label} top-up` });
+    if (e.type === 'transfer' && e.category === 'Transfer') e.type = 'expense';   // it was your own account until now
+    if (who?.as === 'own') Object.assign(e, { type: 'transfer', amount, category: 'Transfer', merchant: toOwn(who.label) });
+    else if (who?.as === 'wallet') Object.assign(e, { category: who.category ?? 'Wallet top-ups', merchant: `${who.label} top-up` });
     else if (who?.as === 'family') Object.assign(e, { category: 'Family', merchant: display });
     else Object.assign(e, { category: 'Sent via InstaPay', merchant: display });
   }
@@ -143,7 +149,7 @@ export function classifyPerson(e: Entry, rules: Rules): void {
 
 /** Was this classified by a people rule, or by nothing yet? (Not a payback, a settled pair, or shared shopping.) */
 const byPerson = (e: Entry) => PERSON_CATEGORIES.has(e.category) ? !e.merchant.endsWith(' (paid back)')
-  : e.direction === 'out' ? e.merchant.endsWith(' top-up') : e.category === 'Transfer' && e.merchant.startsWith('From ');   // your own wallets
+  : e.direction === 'out' && e.merchant.endsWith(' top-up') || (e.category === 'Transfer' && e.merchant.startsWith(e.direction === 'out' ? 'To ' : 'From '));   // your own wallets and accounts
 /** Apply people rules to every InstaPay transfer that names a person. */
 export function applyPeople(entries: Entry[], rules: Rules): number {
   let n = 0;

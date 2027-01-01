@@ -98,7 +98,7 @@ export interface Entry {
 /** Transactions grouped for one reason; always kept out of the month's spending. */
 export interface EntryGroup { id: string; name: string; spending: boolean; category?: string; entries: { date: string; time?: string; amount: number }[] }
 export interface MonthGroup { id: string; name: string; amount: number; count: number; spending: boolean }
-export interface PlaceRule { label: string; match: string[]; category?: string; patterns?: string[]; exact?: boolean; amount?: number; by?: 'ai'; maybe?: string[] }
+export interface PlaceRule { label: string; match: string[]; category?: string; patterns?: string[]; exact?: boolean; amount?: number; by?: 'ai'; maybe?: string[]; was?: string }
 export interface Place { name: string; category: string; count: number; spent: number; last: string; names: string[]; raw: string[]; rule: PlaceRule | null }
 /** Places that may be one place: Millim asks. */
 export interface SamePlace { key: string; label: string; places: string[]; pattern: string }
@@ -131,6 +131,7 @@ export interface CardData {
 export interface MonthRow { incomplete?: boolean; month: string; spent: number; oneOff: number; grouped?: number; household: number; income: Record<string, number>; categories: Record<string, number> }
 export interface History { updatedAt: string; typical: number; average: number; usual: Record<string, number>; months: MonthRow[] }
 export interface NameStats { name: string; in: number; inCount: number; out: number; outCount: number; last: string }
-export type Relation = 'friend' | 'family' | 'wallet' | 'other';
+export type Relation = 'friend' | 'family' | 'wallet' | 'own' | 'other';
 export interface Person extends NameStats { label: string; as: Relation; match: string[]; tags: string[]; category?: string; names: NameStats[] }
-export interface People { people: Person[]; unknown: NameStats[] }
+/** `me`: your own name, as the bank writes it. `skipped`: names you didn't want to be asked about. */
+export interface People { people: Person[]; unknown: NameStats[]; me?: string; skipped?: string[] }

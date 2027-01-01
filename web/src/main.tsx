@@ -10,7 +10,7 @@ import { Overview } from './screens/Overview.tsx';
 import { Activity } from './screens/Activity.tsx';
 import { Card } from './screens/Card.tsx';
 import { Review } from './screens/Review.tsx';
-import { People } from './screens/People.tsx';
+import { MeetScreen, People } from './screens/People.tsx';
 import { History } from './screens/History.tsx';
 import { Budgets } from './screens/Budgets.tsx';
 import { Subscriptions } from './screens/Subscriptions.tsx';
@@ -91,7 +91,7 @@ function App() {
   const [base, arg, only] = ['/' + (r.split('/')[1] ?? ''), r.split('/')[2], r.split('/')[3]];
   const screen = base === '/activity' ? <Activity key={`${k} ${month}`} month={arg} only={only && decodeURIComponent(only)} />
     : base === '/review' ? <Review onDone={refreshCount} />
-    : base === '/people' ? <People onChange={refreshCount} />
+    : base === '/people' ? arg === 'meet' ? <MeetScreen key={k} onChange={refreshCount} /> : <People onChange={refreshCount} />
     : base === '/places' ? arg === 'name' || arg === 'same' ? <NameScreen key={k} find={arg === 'same'} /> : <Places onChange={refreshCount} />
     : base === '/settings' ? <Settings key={k} start={arg} onChange={refreshCount} />
     : base === '/history' ? <History go={go} />

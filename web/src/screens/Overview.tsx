@@ -4,6 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { ChevronRight, CreditCard, HandCoins, Landmark, TrendingUp, X } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
 import { api, loaded, type Entry, type People, type PlaceList, type Summary } from '../api.ts';
+import { toMeet } from '../meet.tsx';
 import { cap, config, hasCard, owedBy } from '../../../src/config.ts';
 import { cur, MINUS, MONTHS, money, shortDate, SHORT, signed, whole, dayShort, cairoToday } from '../format.ts';
 import { Amount, ask, EmptyLine, ErrorLine, Figure, Fold, Rows, Sheet, Skeleton, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
@@ -156,7 +157,7 @@ function GettingStarted() {
   useEffect(() => {
     if (!on) return;
     Promise.all([api<{ lastSms: string | null; coverage: Record<string, string> }>('settings'), api<People>('people'), api<PlaceList>('places')])
-      .then(([x, p, l]) => { const d = { phone: !!x.lastSms && x.lastSms > since!, people: p.people.length > 0, history: Object.keys(x.coverage).length > 0, places: !l.places.some(q => q.category === 'Uncategorized' && (q.count > 1 || !q.rule)), paid: l.places.length > 0 }; setDone(d); if (d.phone && d.people && d.history && d.places && !canAddHome()) end(); }).catch(() => {});
+      .then(([x, p, l]) => { const d = { phone: !!x.lastSms && x.lastSms > since!, people: p.people.length > 0 && !toMeet(p), history: Object.keys(x.coverage).length > 0, places: !l.places.some(q => q.category === 'Uncategorized' && (q.count > 1 || !q.rule)), paid: l.places.length > 0 }; setDone(d); if (d.phone && d.people && d.history && d.places && !canAddHome()) end(); }).catch(() => {});
   }, [on]);
   if (!on || !done) return null;
   const steps = [
@@ -164,7 +165,7 @@ function GettingStarted() {
     ...(canAddHome() ? [{ ok: false, name: 'Add Millim to your Home Screen', why: 'It opens like an app, already signed in', to: '' }] : []),
     { ok: done.phone, name: 'Connect your iPhone', why: 'So new payments arrive by themselves', to: '#/settings/phone' },
     ...(done.paid ? [{ ok: done.places, name: 'Sort your places', why: 'Millim does most of them by itself', to: '#/places/name' }] : []),
-    { ok: done.people, name: 'Name your friends and family', why: "So what they send you isn't counted as income", to: '#/people' },
+    { ok: done.people, name: 'Name your friends and family', why: "So what they send you isn't counted as income", to: '#/people/meet' },
   ];
   return (
     <section class="card start">

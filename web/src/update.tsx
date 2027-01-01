@@ -12,6 +12,8 @@ const DAY = 864e5, TOO_LONG = 15 * 60_000;
 interface Going { to: number; at: number }
 const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) ?? 'null'); } catch { return null; } };
 const list = (url: string) => fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).then(r => (r.ok ? r.json() : null)).then(readChanges).catch((): Change[] => []);
+/** This Millim's version. */
+export const myVersion = async () => versionOf(await list('/version.json'));
 const latest = async (): Promise<Change[]> => {
   const kept = read<{ at: number; list: unknown }>(KEPT);
   if (kept && Date.now() - kept.at < DAY) return readChanges({ changes: kept.list });

@@ -4,9 +4,11 @@ import { useState } from 'preact/hooks';
 import type { Entry, People, Person, PlaceList } from '../api.ts';
 import { about, canBeAll, choicesFor, clock, isAll, refresh, saveChange, sayWithUndo, useBefore } from '../change.ts';
 import { accountShort, cairoToday, dayLabel } from '../format.ts';
-import { Check, ChevronRight, HeartHandshake, Store, UserRound } from 'lucide-preact';
+import { Check, ChevronRight, HeartHandshake, Landmark, Store, UserRound } from 'lucide-preact';
 import { Amount, Avatar, CatField, Empty, ErrorLine, SkeletonRows, Tile, useApi } from '../ui.tsx';
 import { toName, toNameWords } from '../namePlaces.tsx';
+import { MY_ACCOUNT, toMeet, toMeetWords } from '../meet.tsx';
+import { toOwn } from '../../../src/ledger/rules.ts';
 import { suggestCategory } from '../../../src/categorize/suggest.ts';
 
 /** What a transfer to this person counts as. */
@@ -14,6 +16,7 @@ function categoryFor(p: Person | undefined): string {
   if (!p) return 'Sent via InstaPay';
   if (p.as === 'family') return 'Family';
   if (p.as === 'wallet') return p.category ?? 'Wallet top-ups';
+  if (p.as === 'own') return 'Transfer';
   return 'Sent via InstaPay';
 }
 
@@ -22,7 +25,7 @@ const key = (e: Entry) => `${e.date}|${e.amount}|${e.smsId ?? e.id}`;
 
 export function Review({ onDone }: { onDone: () => void }) {
   const { data, error, loading, reload } = useApi<{ entries: Entry[] }>('review');
-  const ppl = useApi<People>('people'), places = useApi<PlaceList>('places'), todo = toName(places.data ?? undefined);
+  const ppl = useApi<People>('people'), places = useApi<PlaceList>('places'), todo = toName(places.data ?? undefined), meet = toMeet(ppl.data ?? undefined);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [done, setDone] = useState<string[]>([]); // the next one shows at once, before the list has been read again
   const items = (data?.entries ?? []).filter(e => !done.includes(key(e))), left = items.filter(e => !skipped.includes(key(e)));
@@ -44,6 +47,7 @@ export function Review({ onDone }: { onDone: () => void }) {
       {e && <article class="card review-card" key={key(e)}><ReviewItem entry={e} people={ppl.data?.people ?? (ppl.error ? [] : undefined)} onSaved={undo => next(e, undo)} /></article>}
       {/* older payments aren't asked about one by one: their places are */}
       {data && todo.fresh + todo.places > (e && !e.counterparty && e.category === 'Uncategorized' ? 1 : 0) && <a class="card notice" href="#/places/name"><span class="dot warn" /><span class="grow">{toNameWords(todo)}</span><ChevronRight size={18} aria-hidden="true" /></a>}
+      {data && meet > 0 && <a class="card notice" href="#/people/meet"><span class="dot warn" /><span class="grow">{toMeetWords(meet)}</span><ChevronRight size={18} aria-hidden="true" /></a>}
     </div>
   );
 }
@@ -64,9 +68,10 @@ export function ReviewItem({ entry: e, people, onSaved }: { entry: Entry; people
   const pickPerson = (name: string) => {
     setWho(name);
     const p = people?.find(x => x.label === name);
-    if (p) { setCategory(categoryFor(p)); setLabel(p.as === 'wallet' ? `${p.label} top-up` : p.label); }
+    if (p) { setCategory(categoryFor(p)); setLabel(p.as === 'own' ? toOwn(p.label) : p.as === 'wallet' ? `${p.label} top-up` : p.label); }
     else if (name === '__shop') { setCategory(''); setLabel(''); }
     else if (name === '__new') { setCategory('Sent via InstaPay'); setLabel(''); }
+    else if (name === '__own') { setCategory('Transfer'); setLabel(toOwn(MY_ACCOUNT)); }
     else if (name === '__charity') { setCategory('Charity'); setLabel(''); }
   };
 
@@ -78,7 +83,7 @@ export function ReviewItem({ entry: e, people, onSaved }: { entry: Entry; people
 
   // the people you send to most, one tap each; everyone else is in the list
   const often = [...people ?? []].sort((a, b) => b.outCount - a.outCount || b.last.localeCompare(a.last)).slice(0, 5);
-  const rest = (people ?? []).filter(p => !often.includes(p)), first = (p: Person) => p.label.split(' ')[0];
+  const hasOwn = !!people?.some(p => p.as === 'own'), rest = (people ?? []).filter(p => !often.includes(p)), first = (p: Person) => p.label.split(' ')[0];
   const pick = (id: string, name: string, mark: ComponentChildren) => (
     <button type="button" key={id} class={`pick${who === id ? ' on' : ''}`} aria-pressed={who === id} onClick={() => pickPerson(id)}>{mark}<span><bdi>{name}</bdi></span></button>
   );
@@ -99,16 +104,17 @@ export function ReviewItem({ entry: e, people, onSaved }: { entry: Entry; people
           {often.map(p => pick(p.label, often.some(o => o !== p && first(o) === first(p)) ? p.label : first(p), <Avatar name={p.label} size={44} />))}
           {pick('__shop', 'Shop or bill', round(212, <Store size={20} aria-hidden="true" />))}
           {pick('__charity', 'Charity', round(350, <HeartHandshake size={20} aria-hidden="true" />))}
+          {!rest.length && often.length < 5 && !hasOwn && pick('__own', 'My other account', round(190, <Landmark size={20} aria-hidden="true" />))}
           {!rest.length && pick('__new', 'Someone else', round(268, <UserRound size={20} aria-hidden="true" />))}
         </div> : <SkeletonRows n={2} />}
-        {rest.length > 0 && <select class="control" aria-label="Someone else" value={who === '__new' || rest.some(p => p.label === who) ? who : ''} onChange={x => pickPerson((x.target as HTMLSelectElement).value)}>
-          <option value="">Someone else…</option>{rest.map(p => <option key={p.label} value={p.label}>{p.label}</option>)}<option value="__new">Someone new…</option></select>}
+        {rest.length > 0 && <select class="control" aria-label="Someone else" value={['__new', '__own'].includes(who) || rest.some(p => p.label === who) ? who : ''} onChange={x => pickPerson((x.target as HTMLSelectElement).value)}>
+          <option value="">Someone else…</option>{rest.map(p => <option key={p.label} value={p.label}>{p.label}</option>)}{!hasOwn && <option value="__own">{MY_ACCOUNT}</option>}<option value="__new">Someone new…</option></select>}
       </fieldset>}
 
       {(!transfer || ['__shop', '__charity', '__new'].includes(who)) && (
         <label class="field"><span>{who === '__charity' ? 'Given to' : 'Name'}</span><input class="control" value={label} dir="auto" placeholder={who === '__charity' ? 'Resala, Food Bank, a mosque…' : who === '__new' ? 'Their name' : 'Shop or bill'} onInput={x => setLabel((x.target as HTMLInputElement).value)} /></label>
       )}
-      {(!transfer || (who && who !== '__charity')) && (
+      {(!transfer || (who && who !== '__charity' && category !== 'Transfer')) && (
         <CatField key={who} label={transfer ? 'Counts as' : guess && category === guess ? 'Category, suggested from the name' : 'Category'} value={category} options={choicesFor(e)} onChange={setCategory} />
       )}
       {!transfer && changed && canBeAll(e, to) && (

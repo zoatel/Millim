@@ -1,6 +1,7 @@
 // People — "Who do I exchange money with, and how is their money counted?"
 import { useState } from 'preact/hooks';
-import { useKept } from '../nav.ts';
+import { go, useKept } from '../nav.ts';
+import { Meet, strangers, toMeet, toMeetWords } from '../meet.tsx';
 import { ChevronRight, Search, UsersRound, X } from 'lucide-preact';
 import { api, type NameStats, type People as PeopleData, type Person, type Relation } from '../api.ts';
 import { personFor } from '../../../src/ledger/rules.ts';
@@ -11,6 +12,7 @@ const RELATIONS: { id: Relation; name: string; plural: string; effect: string }[
   { id: 'friend', name: 'Friend', plural: 'Friends', effect: 'Money they send you is a payback: it lowers your spending.' },
   { id: 'family', name: 'Family', plural: 'Family', effect: 'Pays back household shopping first; the rest is family income.' },
   { id: 'wallet', name: 'Wallet', plural: 'Wallets', effect: 'Your own wallet apps: money you move there counts as bills.' },
+  { id: 'own', name: 'Me', plural: 'My other accounts', effect: "Your own account at another bank: moving money there isn't spending." },
   { id: 'other', name: 'Other', plural: 'Others', effect: 'Just a name: their money counts as income and spending.' },
 ];
 const title = (s: string) => s.toLowerCase().replace(/\b\p{L}/gu, c => c.toUpperCase()).replace(/\s+/g, ' ').trim();
@@ -23,6 +25,14 @@ function Totals({ s }: { s: NameStats }) {
   );
 }
 
+/** One list to confirm, then a few questions: the setup shows the same. */
+export const MeetScreen = ({ onChange }: { onChange: () => void }) => (
+  <div class="screen narrow">
+    <header class="title-row"><div><h1>Who's who</h1><p class="subline">Every transfer with them changes, past and future.</p></div></header>
+    <Meet done="Done" onDone={() => { onChange(); history.state?.from ? history.back() : go('/people'); }} />
+  </div>
+);
+
 export function People({ onChange }: { onChange: () => void }) {
   const { data, error, loading, reload } = useApi<PeopleData>('people');
   const [query, setQuery] = useKept('query', '');
@@ -34,6 +44,7 @@ export function People({ onChange }: { onChange: () => void }) {
 
   const people = (data?.people ?? []).filter(p => hit(p.label) || p.match.some(hit) || p.tags.some(hit));
   const unknown = (data?.unknown ?? []).filter(n => hit(n.name));
+  const meet = toMeet(data ?? undefined);
 
   // a name that now belongs to someone also leaves Review
   const saved = (words = 'Saved') => { setEditing(null); setLinking(null); reload(); onChange(); toast(words); };
@@ -51,6 +62,7 @@ export function People({ onChange }: { onChange: () => void }) {
         </div>
       </header>
       {data && !data.people.length && !data.unknown.length ? <section class="card"><Empty icon={<UsersRound size={24} aria-hidden="true" />} hue={14} title="Nobody yet">Names appear here after your first InstaPay transfer.</Empty></section> : <>
+      {meet > 0 && !q && <button class="card notice" onClick={() => go('/people/meet')}><span class="dot warn" /><span class="grow">{toMeetWords(meet)}</span><ChevronRight size={18} aria-hidden="true" /></button>}
       <div class="toolbar">
         <Seg label="Show" value={view} options={[{ id: 'people', name: 'People' }, { id: 'names', name: 'New names', count: data?.unknown.length }]} onChange={setTab} />
         <label class="search"><Search size={17} aria-hidden="true" /><input type="search" placeholder="Search" aria-label="Search a name, a bank spelling or a tag" value={query} onInput={e => setQuery((e.target as HTMLInputElement).value)} /></label>
@@ -172,7 +184,7 @@ function EditPerson({ person: p, data, onClose, onSaved }: { person: Person; dat
 function LinkName({ name: n, data, onClose, onSaved }: { name: NameStats; data: PeopleData; onClose: () => void; onSaved: () => void }) {
   const [into, setInto] = useState('');
   const [label, setLabel] = useState(title(n.name));
-  const [as, setAs] = useState<Relation>('friend');
+  const [as, setAs] = useState<Relation>(() => strangers(data).guesses.find(g => g.names.includes(n.name))?.as ?? 'friend');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const run = async (f: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await f(); onSaved(); } catch (x) { setErr(failed(x)); setBusy(false); } };

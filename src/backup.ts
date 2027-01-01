@@ -43,11 +43,11 @@ const STATE: Shape = {
     people: [{ label: text, as: text, match: names, 'tags?': [text], 'category?': text }],
     overrides: [{ date: day, amount, 'time?': text, 'label?': text, 'category?': text, 'type?': x => ['expense', 'income', 'transfer'].includes(x), 'oneOff?': yes }],
     // (a pattern with a long row of "*" takes forever to compare)
-    'places?': [{ label: text, match: [text], 'category?': text, 'patterns?': [x => text(x) && x.length <= 200 && x.split(/\*+/).length <= 9], 'exact?': yes, 'amount?': amount }],
+    'places?': [{ label: text, match: [text], 'category?': text, 'patterns?': [x => text(x) && x.length <= 200 && x.split(/\*+/).length <= 9], 'exact?': yes, 'amount?': amount, 'was?': text }],
     'groups?': [{ id: text, name: text, spending: yes, 'category?': text, entries: [{ date: day, amount, 'time?': text }] }],
     'householdCash?': [{ id: text, date: day, amount, 'items?': [{ date: day, merchant: text }], 'deposit?': { date: day, amount, 'time?': text } }],
     'installments?': [{ id: text, merchant: text, total: amount, months: length, monthly: amount, first: month, 'purchase?': { date: day, amount, 'time?': text }, 'category?': text, 'replaces?': text, 'paidOff?': day }],
-    'apart?': [text], 'salaryFrom?': { name: text, 'least?': amount },
+    'apart?': [text], 'skipped?': [text], 'salaryFrom?': { name: text, 'least?': amount },
   },
 };
 const VALUES: Record<string, Shape> = {

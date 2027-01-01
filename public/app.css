@@ -780,3 +780,11 @@ button.tied { width: 100%; margin: 4px 0 8px; color: inherit; text-align: left; 
 .news { margin: 0; padding-left: 18px; list-style: disc; display: flex; flex-direction: column; gap: 6px; } .news li::marker { color: var(--muted); }
 .steps.count { list-style: decimal; padding-left: 20px; margin-top: -8px; } .steps.count .control { width: 100%; } .steps.count > li { padding: 12px 0; } .steps.count > li + li { border-top: 0; padding-top: 4px; } .steps.count .btn, .steps.count .control { margin-top: 10px; } .steps.count .error-line { display: block; margin-top: 6px; }
 .bar.working i { width: 32%; animation: working 1.6s var(--ease) infinite; } @keyframes working { from { transform: translateX(-110%); } to { transform: translateX(330%); } }
+
+/* ---------- who's who ---------- */
+.meet-group { margin-top: 14px; } .meet-group h3 { font-size: 15px; line-height: 20px; font-weight: 600; } .meet-group > .sub { margin-top: 2px; white-space: normal; } .meet-group + .btn { margin-top: 16px; }
+.entry-top h2 { max-width: 100%; margin-top: 10px; text-align: center; overflow-wrap: anywhere; }
+
+/* ---------- the report ---------- */
+.control.report { width: 100%; height: auto; min-height: 220px; padding: 12px 14px; line-height: 1.5; resize: vertical; unicode-bidi: plaintext; overflow-wrap: anywhere; } .control.report[wrap="off"] { overflow-wrap: normal; white-space: pre; overflow-x: auto; }
+.files .tx-main .link { align-self: flex-start; margin: 0; padding: 8px 0; font-size: 15px; color: var(--link); text-align: left; }

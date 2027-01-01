@@ -12,6 +12,7 @@
  *   POST /api/anchor    { account, value, at? }           ← a balance you read in the CIB app
  *   GET  /api/people                                      ← people (with their names and totals) + unknown names
  *   POST /api/people    { label, as, match, tags?, category?, previousLabel? }        ← add, change, rename
+ *   POST /api/people    { people: [the same, or { into, match }, …], remove?, skip?, ask? }   ← several at once · names not to ask about, or to ask again
  *   POST /api/people/merge { into, from: [label or bank name, …] }                    ← one person, many names
  *   DELETE /api/people?label=…
  *   GET  /api/places                                      ← every place you paid, with its names and your rule
@@ -38,6 +39,7 @@
  *   GET  /api/copy                                        ← a copy of your data: how much there is, and a stamp that changes with it
  *   GET  /api/copy/rows?part=sms|entries|kv&after=…       ← its rows, a page at a time · POST /api/copy/done (remembers when)
  *   POST /api/restore   { id, part, n, rows }             ← one piece of a copy, set aside · POST /api/restore/commit { id, counts }   ← swap it in
+ *   GET  /api/report                                      ← the messages Millim couldn't read { messages: [{ text, loose? }] } (src/report.ts hides what's private in them)
  *   GET  /api/update    · POST /api/update { hook? }       ← can it update itself { ready } · have Cloudflare deploy the newest version (scripts/deploy.mjs)
  *   GET  /api/config · POST /api/config { bank?, timeZone?, accounts? }   ← your bank, time zone and accounts (Settings → Accounts)
  *   GET  /api/settings · POST /api/settings { salary?, salaryParts?, salaryFrom?, oneOffThreshold? }    ← your money rules + the app's status
@@ -67,6 +69,7 @@ import { categorize, CATEGORIES, withoutCodes } from '../src/categorize/merchant
 import { suggestCategory } from '../src/categorize/suggest.ts';
 import { AI_CATEGORIES, answerText, AT_ONCE, COMPARED, decide, joinedItems, joinQuestion, joins, MODELS, readJoined, readSorted, sent, sortedItems, sortQuestion, textOf, toSort, withSorted, type Item, type Join, type Joinable, type PlaceSeen, type Sorted } from '../src/categorize/ai.ts';
 import { samePlaces } from '../src/ledger/similar.ts';
+import { ownName } from '../src/ledger/who.ts';
 import { fxOf } from '../src/ledger/fees.ts';
 import type { ParsedSms } from '../src/parser/types.ts';
 import { accountOf } from '../src/ledger/accounts.ts';
@@ -474,11 +477,14 @@ interface NameStats { name: string; in: number; inCount: number; out: number; ou
 async function people(from: Start) {
   const { env, state } = from;
   // every bank name you've exchanged money with, from closed months (SQL) and the live window
-  const [frozen, live] = await Promise.all([
+  const [frozen, live, sent] = await Promise.all([
     read<{ name: string; dir: string; n: number; total: number; last: string }>(env, `SELECT json_extract(data, '$.counterparty') AS name, json_extract(data, '$.direction') AS dir,
         COUNT(*) AS n, SUM(ABS(amount)) AS total, MAX(date) AS last FROM frozen_entries
       WHERE json_extract(data, '$.counterparty') IS NOT NULL AND json_extract(data, '$.source') != 'derived' GROUP BY name, dir`),
     loadLive(from),
+    // your own name is on what you sent: it tells your other accounts and your family from the rest (src/ledger/who.ts)
+    read<{ text: string }>(env, `SELECT json_extract(j.value, '$.description') AS text FROM kv, json_each(kv.value) j
+      WHERE kv.key >= 'stmt:debit:' AND kv.key < 'stmt:debit;' AND text LIKE 'IPN Outward%Payer%' ORDER BY kv.key DESC LIMIT 40`),
   ]);
   const names = new Map<string, NameStats>();
   const add = (name: string, dir: string, n: number, total: number, last: string) => {
@@ -498,7 +504,24 @@ async function people(from: Start) {
   });
   const unknown = [...names.values()].filter(n => !personFor(state.rules, n.name)).map(rounded)
     .sort((a, b) => b.inCount + b.outCount - (a.inCount + a.outCount) || b.last.localeCompare(a.last));
-  return { people: list, unknown };
+  return { people: list, unknown, me: ownName(sent.map(r => r.text)), skipped: state.rules.skipped ?? [] };
+}
+
+type PeopleAtOnce = { people: (PersonRule & { previousLabel?: string; into?: string })[]; remove?: string[]; skip?: string[]; ask?: string[] };
+/** Many people in one save (web/src/meet.tsx): new ones, and another spelling (`into`) for the ones you have. */
+function severalPeople(rules: Rules, b: PeopleAtOnce): Partial<Rules> {
+  if (!Array.isArray(b.people) || b.people.length > 500) no('There is nothing here to save.');
+  const gone = new Set([...asList(b.remove), ...b.people.map(p => line(p?.previousLabel, 120))].filter(Boolean)), list = rules.people.filter(p => !gone.has(p.label));
+  for (const p of b.people) {
+    const match = asList(p?.match), into = list.findIndex(x => x.label === p?.into);
+    if (into >= 0 && match.length) { list[into] = { ...list[into], match: [...new Set([...asList(list[into].match), ...match])] }; continue; }
+    const name = line(p?.label, 120), tags = asList(p?.tags);
+    if (!name || !RELATIONS.includes(p.as) || !match.length) no('A person needs a name, who they are to you, and the names the bank writes for them.');
+    let label = name; for (let n = 2; list.some(x => x.label === label); n++) label = `${name} ${n}`;   // two people can have one name
+    list.push({ label, as: p.as, match, ...(p.category ? { category: known(p.category, ANY_CATEGORY) } : {}), ...(tags.length ? { tags } : {}) });
+  }
+  const again = new Set(asList(b.ask).map(nameLetters)), skipped = [...new Set([...rules.skipped ?? [], ...asList(b.skip).map(nameLetters)])].filter(x => x && !again.has(x)).slice(-500);
+  return { people: list, skipped };
 }
 
 /** Save new rules. What they make of the closed months is worked out when a screen asks: years of them take long enough. */
@@ -512,7 +535,7 @@ function joined(lists: string[], max = 800_000): string[] {
   for (const l of lists.map(l => l.trim()).filter(l => l !== '[]')) { if (out.length && out.at(-1)!.length + l.length < max) out.push(`${out.pop()!.slice(0, -1)},${l.slice(1)}`); else out.push(l); }
   return out.length ? out : ['[]'];
 }
-const RELATIONS = ['friend', 'family', 'wallet', 'other'];
+const RELATIONS = ['friend', 'family', 'wallet', 'own', 'other'];
 const CATEGORY_SET = new Set<string>(CATEGORIES);
 const ANY_CATEGORY = new Set<string>([...CATEGORIES, 'Salary', 'Extra work', 'Interest', 'Received via InstaPay', 'Other income', 'Transfer', 'Household payback', 'Settled with people']);
 const known = (c: unknown, all = CATEGORY_SET) => (typeof c === 'string' && all.has(c) ? c : no(`There is no category called "${line(c, 40)}".`));
@@ -539,12 +562,13 @@ function changePlace(places: PlaceRule[], b: PlaceChange): { places: PlaceRule[]
   const patterns = b.patterns === undefined && !joining ? existing?.patterns : [...new Set([...(joining?.patterns ?? []), ...asList(b.patterns ?? existing?.patterns)].map(p => p.replace(/\*{2,}/g, '*')))].filter(isPattern).slice(0, 10);
   if (asList(b.patterns).some(p => p.split(/\*+/).length > 9)) no("That's a lot of words to look for. Up to seven are enough.");
   const amount = b.amount === undefined ? existing?.amount : amountOf(b.amount) > 0 ? amountOf(b.amount) : undefined;
+  const was = existing?.by && existing.category && category && existing.category !== category ? existing.category : existing?.was;   // the AI was wrong: the report counts it
   // a name now covered here leaves any other rule (a place kept apart by its number only takes that number)
   const next = places.filter(x => x !== existing && x.label !== label)
     .map(x => (!!x.exact !== exact ? x : { ...x, match: x.match.filter(m => !match.some(n => same(m, n))) })).filter(x => x.match.length);
   // a rule that changes nothing isn't kept
   if (exact || !(match.length === 1 && match[0] === label && !category && !patterns?.length))
-    next.push({ label, match, ...(category ? { category } : {}), ...(patterns?.length ? { patterns } : {}), ...(exact ? { exact } : {}), ...(amount ? { amount } : {}) });
+    next.push({ label, match, ...(category ? { category } : {}), ...(patterns?.length ? { patterns } : {}), ...(exact ? { exact } : {}), ...(amount ? { amount } : {}), ...(was && was !== category ? { was } : {}) });
   return { places: next, from: existing?.label ?? '', to: label };
 }
 
@@ -1354,6 +1378,11 @@ export default {
         return text(`${JSON.stringify({ coverage, rules, anchors, policy, startedAt }).slice(0, -1)},"sms":[${sms.map(r => r.row).join(',')}],"statements":{${stmts.map(r => `${JSON.stringify(r.key)}:${r.value}`).join(',')}}}`);
       }
 
+      if (route === 'GET /api/report') {
+        const rows = await read<{ text: string; loose: number | null }>(env, "SELECT text, json_extract(parsed, '$.loose') AS loose FROM sms WHERE json_extract(parsed, '$.kind') = 'unknown' OR json_extract(parsed, '$.loose') ORDER BY received_at DESC LIMIT 300");
+        return json({ messages: rows.map(r => ({ text: r.text, ...(r.loose ? { loose: true } : {}) })) });
+      }
+
       if (route === 'POST /api/close/commit') {
         const b = await body<{ frozenChunks: string[]; consumed: string[]; state: LiveState; stats?: Stats; statements: Record<string, string> }>();
         const chunks = Array.isArray(b.frozenChunks) && b.frozenChunks.length && b.frozenChunks.every(c => typeof c === 'string' && c.startsWith('[')) ? joined(b.frozenChunks) : no('frozenChunks, consumed, state and statements are required');
@@ -1444,7 +1473,9 @@ export default {
       }
 
       if (route === 'POST /api/people') {
-        const p = await body<PersonRule & { previousLabel?: string }>(), label = line(p.label, 120), match = asList(p.match), tags = asList(p.tags);
+        const p = await body<PersonRule & { previousLabel?: string; people?: unknown }>();
+        if (p.people) return json(await saveRules(from, severalPeople(state.rules, p as never)));
+        const label = line(p.label, 120), match = asList(p.match), tags = asList(p.tags);
         if (!label || !RELATIONS.includes(p.as) || !match.length) no('A person needs a name, who they are to you, and the names the bank writes for them.');
         const replaced = new Set([label, String(p.previousLabel ?? '').trim()].filter(Boolean));
         const list = state.rules.people.filter(x => !replaced.has(x.label));

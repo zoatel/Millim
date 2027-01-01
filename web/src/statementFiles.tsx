@@ -4,6 +4,7 @@ import { useRef, useState } from 'preact/hooks';
 import { Lock, Plus, X } from 'lucide-preact';
 import { api, type ApiError } from './api.ts';
 import { cur, monthName, shortDate, whole } from './format.ts';
+import { ReportSheet } from './report.tsx';
 import { config, idOf } from '../../src/config.ts';
 import { layoutPage, toItems } from '../../src/statements/pdfLayout.ts';
 import { listOf, readStatement, type Combined, type StatementFile } from '../../src/statements/read.ts';
@@ -55,8 +56,13 @@ async function pdfText(file: File, password?: string, onPage?: Pages): Promise<s
   } finally { clearTimeout(slow); task.destroy(); }
 }
 
+const refused = new Map<number, string>();   // the text of files that weren't used, until the app is closed: for a report, if you want to send one
 async function open(p: Picked, password?: string, onPage?: Pages): Promise<Picked> {
-  try { return { ...p, state: 'done', wrongPassword: false, read: readStatement(p.name, await pdfText(p.file!, password, onPage), { currency: cur() }) }; }
+  try {
+    const text = await pdfText(p.file!, password, onPage), read = readStatement(p.name, text, { currency: cur() });
+    if ((read.problem || read.left) && text.trim().length > 200) refused.set(p.id, text);
+    return { ...p, state: 'done', wrongPassword: false, read };
+  }
   catch (e) {
     if ((e as Error).name === 'PasswordException') return { ...p, state: 'locked', wrongPassword: !!password };
     return { ...p, state: 'done', read: { name: p.name, kind: 'unknown', months: [], lines: 0, problem: e instanceof Unreadable ? e.message : `This PDF couldn't be read. It may be damaged. ${AGAIN}` } };
@@ -103,7 +109,7 @@ export function StatementPicker({ picked, onChange, disabled, hint }: { picked: 
   };
   const locked = picked.filter(p => p.state === 'locked');
   // a year of files is a long list: the ones with a problem come first, and the rest stay behind "Show all"
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(false), [report, setReport] = useState<Picked | null>(null);
   const read = picked.filter(p => p.state !== 'reading').length, busy = read < picked.length;
   const odd = (p: Picked) => p.state === 'locked' || !!p.read?.problem || !!p.read?.left;
   const cut = !all && picked.length > FEW + 2, shown = cut ? [...picked.filter(odd), ...picked.filter(p => !odd(p)).slice(0, FEW)] : picked;
@@ -127,7 +133,8 @@ export function StatementPicker({ picked, onChange, disabled, hint }: { picked: 
             <li key={p.id} class={bad ? 'bad' : p.state === 'done' ? 'ok' : ''}>
               <span class="mark" aria-hidden="true">{p.state === 'locked' ? <Lock size={14} /> : p.state === 'reading' ? '…' : bad ? '✗' : '✓'}</span>
               <span class="tx-main"><span class="name">{p.name}</span>
-                <span class="sub" style={r?.periods && r.credit ? WRAP : undefined}>{p.state === 'reading' ? (long?.id === p.id ? `Reading… page ${long.at} of ${long.of}` : 'Reading…') : p.state === 'locked' ? 'Needs its password' : bad ? r!.problem : `${whatIsIt(r!)} · ${shortSpan(r!.months)}`}</span>{r?.left && <span class="sub warn-ink" style={WRAP}>{r.left}</span>}</span>
+                <span class="sub" style={r?.periods && r.credit ? WRAP : undefined}>{p.state === 'reading' ? (long?.id === p.id ? `Reading… page ${long.at} of ${long.of}` : 'Reading…') : p.state === 'locked' ? 'Needs its password' : bad ? r!.problem : `${whatIsIt(r!)} · ${shortSpan(r!.months)}`}</span>{r?.left && <span class="sub warn-ink" style={WRAP}>{r.left}</span>}
+                {refused.has(p.id) && <button type="button" class="link sm" onClick={() => setReport(p)}>Help Millim read this</button>}</span>
               <button type="button" class="icon-btn" aria-label={`Remove ${p.name}`} disabled={disabled} onClick={() => onChange(now => now.filter(x => x.id !== p.id))}><X size={16} /></button>
             </li>
           );
@@ -136,6 +143,7 @@ export function StatementPicker({ picked, onChange, disabled, hint }: { picked: 
           {shown.length < picked.length && <button type="button" class="link" onClick={() => setAll(true)}>Show all {picked.length}</button>}
           <label class="link choose">{pdfs}<Plus size={16} aria-hidden="true" />Add more</label></>}</li>
       </ul>}
+      {report && <ReportSheet file={{ problem: report.read?.problem ?? report.read?.left ?? '', text: refused.get(report.id)! }} onClose={() => setReport(null)} />}
     </>
   );
 }
