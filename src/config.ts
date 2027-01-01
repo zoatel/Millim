@@ -50,7 +50,7 @@ export interface GuessRules {
   interestUpTo: number;          // a credit this small or smaller is interest
   smallCardFeeUnder: number;     // a card charge under this is a small bank fee (stamp duty, rounding)
 }
-/** When share prices are fetched: the market's closing hour (local time) on trading days (0 = Sunday). */
+/** When prices are fetched: the market's closing hour (local time). Its shares only on trading days (0 = Sunday). */
 export interface PriceSetup { market: string; hour: number; days: number[] }
 /** Sorting new places by itself (src/categorize/ai.ts). `ai`: ask the AI in the person's own Cloudflare account; only names are sent. */
 export interface SortingSetup { ai: boolean }

@@ -33,6 +33,13 @@ Ten icons from the Solar icon set by 480 Design: https://www.figma.com/community
 Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
 Changed for Millim: the numbers in the drawings are rounded.
 
+## Gramaty (what shops in Egypt pay for gold)
+
+Not in these files: Millim asks for it when you hold gold. Source: Gramaty, https://gramaty.app/prices
+
+The prices are licensed under Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Changed by Millim: it keeps the difference from the world price, and works out the other karats from 21K.
+
 ## Lucide (icons, in `public/app.js`)
 
 ISC License

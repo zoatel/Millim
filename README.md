@@ -22,7 +22,8 @@ behind it and no shared server: your data is in your account, and this project n
 - **Fair numbers.** What friends pay back isn't income, and moving money between your accounts isn't spending. Millim suggests
   who your friends and family are, and you confirm it once.
 - **Your credit card:** what to pay and by when, the next bill so far, and your installments.
-- Also: budgets, subscriptions, shares on the Egyptian Exchange, and a widget for the Home Screen and the Lock Screen.
+- **What you hold, and what it's worth today:** shares, gold, silver, dollars, crypto, funds and bank certificates.
+- Also: budgets, subscriptions, and a widget for the Home Screen and the Lock Screen.
 
 ## Set it up
 
@@ -72,7 +73,8 @@ bank's are saved. Codes, ads and chats are thrown away.
 
 - **Statements** are read on your device. The PDF isn't uploaded; only its transactions are saved.
 - **Signing in:** each device gets its own key, and five wrong passwords lock signing in for 15 minutes.
-- **Share prices,** if you add shares, come from TradingView. Only the names of the shares are sent.
+- **Prices,** if you add investments, come from TradingView, and what shops in Egypt pay for gold from
+  [Gramaty](https://gramaty.app/prices). Only the names of what you hold are sent, never how much of it you have.
 - **People's names** from your transfers never leave your Millim. Your own device works out who's who.
 - **Reports:** nothing is reported by itself. **Settings → Help improve Millim** writes a report of what couldn't be read, with
   only the bank's own words in it: no names, numbers or amounts. You read it, and you decide whether to send it.

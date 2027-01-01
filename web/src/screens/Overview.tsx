@@ -75,7 +75,7 @@ export function Overview({ go }: { go: (path: string) => void }) {
               value={s.accounts.current.at ? `${s.accounts.current.balance < 0 ? MINUS : ''}${money(s.accounts.current.balance)}` : '—'} onClick={() => go('/activity')} />
             {hasCard() && <MoneyRow icon={<CreditCard size={18} strokeWidth={1.8} />} hue={268} name="Credit card" value={credit.at ? `${credit.owed > 0 ? MINUS : ''}${money(credit.owed)}` : '—'} onClick={() => go('/card')}
               sub={credit.fromStatement ? `Statement, ${shortDate(credit.at!)}` : statement && !statement.paid ? `${whole(statement.unpaid)} due ${shortDate(statement.due)}` : ''} />}
-            {s.investments.positions.length > 0 && <MoneyRow icon={<TrendingUp size={18} strokeWidth={1.8} />} hue={152} name="Investments" sub={`${signed(s.investments.pl, whole)} since you bought`} value={money(s.investments.value)} onClick={() => go('/investments')} />}
+            {s.investments.positions.length > 0 && <MoneyRow icon={<TrendingUp size={18} strokeWidth={1.8} />} hue={152} name="Investments" sub={Math.round(s.investments.pl) ? `${signed(s.investments.pl, whole)} since you bought` : ''} value={money(s.investments.value)} onClick={() => go('/investments')} />}
             {owes && <MoneyRow icon={<HandCoins size={18} strokeWidth={1.8} />} hue={28} name={cap(owedBy())} sub={h.dueNow > 0 ? `${whole(h.dueNow)} of it now` : h.later > 0 ? 'Nothing due now' : 'All paid back'} value={money(h.dueNow + h.later)} onClick={() => setOpen('owed')} />}
           </ul>
           <p class="sum-row"><span>Net worth</span><span class="num">{s.netWorth < 0 ? MINUS : ''}{money(s.netWorth)}</span></p>

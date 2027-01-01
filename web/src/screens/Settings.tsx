@@ -15,6 +15,7 @@ import { cycleFrom } from '../accounts.ts';
 import { getPrivate, getTheme, setPrivate, setTheme, type Theme } from '../prefs.ts';
 import { choiceId, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
 import { storeFrom, type CloseInputs } from '../statementFiles.tsx';
+import { MARKETS, SHOP_SOURCE } from '../../../src/assets/quotes.ts';
 import { payChoices, payOf, type PayFrom } from '../../../src/ledger/salary.ts';
 import { idOf, inUse, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
 
@@ -96,7 +97,7 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
           <SetRow label="Money without a message" value="" onClick={() => setOpen({ kind: 'guess' })} />
           <SetRow label="Bank fees" value="" onClick={() => setOpen({ kind: 'fees' })} />
           <SetRow label="Bank and time zone" value={`${c.bank}, ${cityOf(c.timeZone)}`} onClick={() => setOpen({ kind: 'bank' })} />
-          <SetRow label="Share prices" value={s?.pricesAt ? when(s.pricesAt.replace(' ', 'T')) : ''} onClick={() => setOpen({ kind: 'prices' })} />
+          <SetRow label="Prices" value={s?.pricesAt ? when(s.pricesAt.replace(' ', 'T')) : ''} onClick={() => setOpen({ kind: 'prices' })} />
           <SetRow label="Sort new places" value={c.sorting.ai ? 'By itself' : 'Off'} onClick={() => setOpen({ kind: 'sorting' })} />
           <WidgetSwitch c={c} field="showOwed" label={c.household.enabled ? `Widget: show what ${c.household.who} owe` : "Widget: show what's owed to you"} onSaved={changed} />
           <WidgetSwitch c={c} field="incomeInRecent" label="Show salary and interest in Latest" onSaved={changed} />
@@ -399,9 +400,8 @@ function GuessSheet({ c, onClose, onSaved }: { c: AppConfig; onClose: () => void
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MARKETS = ['EGX', 'NASDAQ', 'NYSE', 'LSE', 'TADAWUL', 'DFM', 'ADX'];
 
-/** When share prices are fetched: once a day, at the market's closing hour, on trading days. */
+/** When prices are fetched: once a day, at the market's closing hour; its shares only on its trading days. */
 function SortingSheet({ c, onClose, onSaved }: { c: AppConfig; onClose: () => void; onSaved: () => void }) {
   const [ai, setAi] = useState(c.sorting.ai), { busy, err, run } = useSave(onSaved);
   return (
@@ -420,11 +420,11 @@ function PricesSheet({ c, onClose, onSaved }: { c: AppConfig; onClose: () => voi
   const hours = Array.from({ length: 24 }, (_, i) => i);
   const toggle = (d: number) => setP({ ...p, days: p.days.includes(d) ? p.days.filter(x => x !== d) : [...p.days, d].sort() });
   return (
-    <Sheet title="Share prices" onClose={onClose} footer={footer(onClose, busy, JSON.stringify(p) !== JSON.stringify(c.prices), () => run(() => saveSetup({ prices: p })))}>
-      <label class="field"><span>Market</span>
+    <Sheet title="Prices" onClose={onClose} footer={footer(onClose, busy, JSON.stringify(p) !== JSON.stringify(c.prices), () => run(() => saveSetup({ prices: p })))}>
+      <label class="field"><span>Your market</span>
         <select class="control" value={p.market} onChange={e => setP({ ...p, market: (e.target as HTMLSelectElement).value })}>
-          {(MARKETS.includes(p.market) ? MARKETS : [p.market, ...MARKETS]).map(m => <option key={m} value={m}>{m}</option>)}</select>
-        <span class="hint">For new holdings. Each holding keeps its own market.</span></label>
+          {[...new Set([p.market, ...Object.keys(MARKETS)])].map(m => <option key={m} value={m}>{m}{MARKETS[m] ? `, ${MARKETS[m][0]}` : ''}</option>)}</select>
+        <span class="hint">Where most of your shares are. Others work too.</span></label>
       <label class="field"><span>Fetch prices at</span>
         <select class="control" value={p.hour} onChange={e => setP({ ...p, hour: Number((e.target as HTMLSelectElement).value) })}>
           {hours.map(h => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}</select>
@@ -432,7 +432,7 @@ function PricesSheet({ c, onClose, onSaved }: { c: AppConfig; onClose: () => voi
       <div class="field"><span>On trading days</span>
         <div class="chips wrap">{DAY_NAMES.map((n, d) => <button type="button" key={n} class={`chip${p.days.includes(d) ? ' on' : ''}`} aria-pressed={p.days.includes(d)} onClick={() => toggle(d)}>{n}</button>)}</div>
       </div>
-      <p class="hint">Prices come from TradingView's public data (about 15 minutes late). You can also refresh them on the Investments screen.</p>
+      <p class="hint">Gold, currencies and coins are fetched every day at the same time. Prices come from TradingView's public data, about 15 minutes late. What shops in {SHOP_SOURCE.where} pay for gold comes from <a href={SHOP_SOURCE.link} target="_blank" rel="noopener noreferrer">{SHOP_SOURCE.name}</a>.</p>
       {err && <p class="error-line" role="alert">{err}</p>}
     </Sheet>
   );

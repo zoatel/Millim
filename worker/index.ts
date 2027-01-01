@@ -26,8 +26,9 @@
  *   GET  /api/subscriptions                               ← recurring charges (found + added by you), with fees
  *   POST /api/subscriptions { id?, name, amount, cadence, day, month?, fx? } · DELETE ?id=…   ← add / change / remove yours
  *   POST /api/subscriptions/hide { name, hidden }         ← hide a found one that isn't a subscription
- *   POST /api/prices/refresh                              ← fetch share prices now (also runs daily after the EGX closes)
- *   POST /api/holdings  { symbol, market?, shares, avgCost, price? }  · DELETE /api/holdings?symbol=…
+ *   POST /api/prices/refresh                              ← fetch the prices of what you hold now (also runs daily after the market closes)
+ *   GET  /api/prices?keys=XAU,FX:USD,EGX:COMI&kept?       ← prices of these { prices, gaps }, now or as last kept (saves nothing) · GET /api/prices/find?q=…   ← shares by name
+ *   POST /api/holdings  { id?, kind, symbol?, market?, shares, avgCost?, paid?, name?, currency?, purity?, rate?, until?, price?, gram? } · DELETE ?id=…   ← src/assets/holdings.ts
  *   GET  /api/close/inputs                                ← everything the browser needs to close months
  *   POST /api/close/commit                                ← the closed months it computed (see web/src/screens/Statements.tsx)
  *   POST /api/household/cash { amount, items?, deposit?, note? } · DELETE ?id=…   ← the household paid you back in cash
@@ -57,7 +58,8 @@
  */
 import { parseCib, splitSms } from '../src/parser/cib.ts';
 import { computeLive, missingDays, windowStart, type LiveState, type LiveResult, type WindowSms } from '../src/live/compute.ts';
-import { valuePositions, type Holding, type Price } from '../src/assets/holdings.ts';
+import { CURRENCIES, gramPrice, holdingId, keysOf, KINDS, kindOf, PURITIES, SHOPS, typedKey, usedPrices, valuePositions, type Gaps, type Holding, type Kind, type Prices } from '../src/assets/holdings.ts';
+import { findQuestions, isKey, longestWord, MARKETS, priceQuestion, readFound, readPrices, SCANNER, SHOP_PRICES, shopRatio, type Row } from '../src/assets/quotes.ts';
 import type { Entry } from '../src/ledger/build.ts';
 import { applyPlaces, bareName, nameLetters, norm, normExact, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
 import { computeStats, STATS_VERSION, type Stats } from '../src/live/stats.ts';
@@ -92,7 +94,7 @@ export interface Env {
   /** This request's copy of the setup. Requests share the module's one (src/config.ts) and take turns at every wait. */
   setup?: AppConfig | null;
 }
-interface Holdings { holdings: Holding[]; prices: Record<string, Price> }
+interface Holdings { holdings: Holding[]; prices: Prices; gaps?: Gaps }
 /** Monthly limits you set. `total`, when set, replaces the usual month as the month's target. */
 interface Budgets { total?: number | null; categories: Record<string, number> }
 /** Subscriptions you add yourself (paid in cash, by another card, or just to keep an eye on). */
@@ -305,7 +307,7 @@ async function save(from: Start, values: { state?: LiveState; config?: AppConfig
 }
 
 // Bump when a kept shape changes, or when Millim learns new places: a deploy then never shows an old answer.
-const CACHE_VERSION = 15;
+const CACHE_VERSION = 16;
 /**
  * A worked-out answer, kept as text until something it depends on changes (its key holds the count it was made at).
  * If something changed while it was being worked out, it's given but not kept.
@@ -429,7 +431,7 @@ async function summary(from: Start, live: LiveResult) {
   const target = missing ? 0 : budgets.total || stats.typical;          // your budget for the month, or your usual month
   const pace = r2((target * day) / days);                  // where the target would be by today
 
-  const inv = valuePositions(holdings.holdings, holdings.prices);
+  const inv = valuePositions(holdings.holdings, holdings.prices, holdings.gaps);
   const current = live.balances[idOf('current')]?.value ?? 0;
   const h = live.household;
   return {
@@ -670,31 +672,104 @@ async function sortNew(env: Env): Promise<void> {
   await put(env, 'sorted', doneAt(todo.length ? from.all + 1 : from.all)).run();
 }
 
-// ---------- share prices (TradingView's public scanner; 15-minute delayed) ----------
+// ---------- prices (TradingView's public scanner: src/assets/quotes.ts) ----------
 
-async function refreshPrices(env: Env) {
-  const h = await getKv(env, 'holdings', EMPTY.holdings());
-  if (!h.holdings.length) return { ok: true, updated: [] as string[] };
-  // TradingView's public scanner, one request per market's region (e.g. EGX → egypt, NASDAQ → america)
-  const SCANNER: Record<string, string> = { EGX: 'egypt', NASDAQ: 'america', NYSE: 'america', AMEX: 'america', LSE: 'uk', TADAWUL: 'ksa', DFM: 'uae', ADX: 'uae' };
-  const byScanner = new Map<string, string[]>();
-  for (const x of h.holdings) { const m = String(x.market || config().prices.market).toUpperCase(), sc = SCANNER[m] ?? 'global'; byScanner.set(sc, [...(byScanner.get(sc) ?? []), `${m}:${x.symbol}`]); }
-  const prices: Record<string, Price> = {}, at = cairo().slice(0, 16).replace('T', ' ');
-  let failed = '';
-  for (const [scanner, tickers] of byScanner) {   // one market that doesn't answer doesn't hold up the others
-    const res = await fetch(`https://scanner.tradingview.com/${scanner}/scan`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ symbols: { tickers }, columns: ['close', 'currency'] }),
-    }).catch(() => null);
-    const rows = res?.ok ? (await res.json<{ data?: { s: string; d: [number, string] }[] }>().catch(() => null))?.data : undefined;
-    if (!rows) { failed = res ? `the answer was ${res.status}` : 'no answer'; continue; }
-    for (const row of rows) { const sym = String(row?.s).split(':')[1], price = row?.d?.[0]; if (sym && typeof price === 'number' && price > 0) prices[sym] = { price, at }; }
-  }
-  const updated = Object.entries(prices).map(([sym, p]) => `${sym} ${p.price}`);
-  if (failed && !updated.length) no(`The price source isn't answering right now (${failed}). Try again later.`, 502);
-  // only the prices are changed, inside the database: shares edited while they were being fetched stay as they are now
+/** Ask the price source. Null when it doesn't answer. */
+async function askSource(question: object): Promise<Row[] | null> {
+  const res = await fetch(SCANNER, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(question), signal: AbortSignal.timeout(8000) }).catch(() => null);
+  const rows = res?.ok ? (await res.json<{ data?: Row[] | null }>().catch(() => null))?.data : undefined;
+  return Array.isArray(rows) ? rows : null;
+}
+/** What these are worth on the market now. */
+async function quote(keys: string[]): Promise<Prices | null> {
+  const home = cur(), at = cairo().slice(0, 16).replace('T', ' '), shops = keys.includes(SHOPS);
+  // what shops pay for gold is kept as its difference from the world price of the same moment
+  const all = shops ? [...new Set([...keys, ...keysOf({ kind: 'gold', symbol: '', shares: 1, avgCost: 0 })])] : keys;
+  const [rows, shop] = await Promise.all([askSource(priceQuestion(all, home)), shops
+    ? fetch(SHOP_PRICES, { headers: { 'user-agent': 'personal-finance-app' }, signal: AbortSignal.timeout(8000) }).then(r => (r.ok ? r.json() : null)).catch(() => null) : null]);
+  const prices = rows && readPrices(rows, all, home, at), ratio = prices && shops ? shopRatio(shop, prices, home, new Date()) : undefined;
+  if (prices && ratio) prices[SHOPS] = { price: ratio, at };
+  return prices;
+}
+const AWAY = "The price source isn't answering right now. Try again later.";
+
+/** `closed`: a day your market doesn't trade. Everything else has a new price. */
+async function refreshPrices(env: Env, closed = false) {
+  const h = await getKv(env, 'holdings', EMPTY.holdings()), home = config().prices.market;
+  const keys = [...new Set(h.holdings.filter(x => !closed || kindOf(x) !== 'share' || (x.market || home) !== home).flatMap(x => keysOf(x)))].filter(isKey);
+  if (!keys.length) return { ok: true, updated: [] as string[] };
+  const prices = await quote(keys) ?? no(AWAY, 502);
+  const updated = keys.filter(k => prices[k]).map(k => `${k} ${prices[k].price}`);
+  // only the prices are changed, inside the database: what was edited while they were being fetched stays as it is now
   if (updated.length) await env.DB.batch([env.DB.prepare("UPDATE kv SET value = json_patch(value, ?), updated_at = CURRENT_TIMESTAMP WHERE key = 'holdings'").bind(JSON.stringify({ prices })), count(env, 'all')]);
   return { ok: true, updated };
+}
+
+// ---------- what you hold ----------
+
+/** Something to hold, as the app sent it: checked, and refused in a sentence when a part of it is missing. */
+function readHolding(x: Partial<Record<keyof Holding, unknown>>, old?: Holding): Holding {
+  const size = (v: unknown) => { const n = Number(v); return n > 0 && n < 1e12 ? n : 0; };
+  const kind = (KINDS as readonly unknown[]).includes(x.kind) ? x.kind as Kind : no("Millim doesn't know this kind of holding.");
+  const shares = kind === 'other' ? 1 : size(x.shares), paid = size(x.paid), name = line(x.name, 40), currency = String(x.currency ?? cur()).toUpperCase();
+  const symbol = old ? old.symbol : line(x.symbol, 20).toUpperCase();
+  const h: Holding = {
+    ...(old ? { ...(old.id ? { id: old.id } : {}), ...(old.since ? { since: old.since } : {}), ...(old.broker ? { broker: old.broker } : {}) } : { id: `h-${crypto.randomUUID().slice(0, 8)}` }),
+    kind, symbol: '', shares, avgCost: 0, ...(paid ? { paid } : {}), ...(name ? { name } : {}),
+  };
+  if (currency !== cur() && !(currency in CURRENCIES)) no('Choose the currency from the list.');
+  if (kind === 'share') {
+    const market = old ? old.market : line(x.market, 10).toUpperCase() || config().prices.market, avgCost = size(x.avgCost), money = x.currency ? currency : old?.currency ?? MARKETS[market ?? '']?.[1];
+    if (!symbol || !shares || !avgCost) no('A share needs its symbol, how many you have and what you paid for each.');
+    if (!isKey(`${market}:${symbol}`)) no('A symbol is letters and numbers, like COMI.');
+    delete h.paid; return { ...h, ...(old ? {} : { id: `${market}:${symbol}` }), symbol, market, avgCost, ...(money && money !== cur() ? { currency: money } : {}) };
+  }
+  if (kind === 'gold' || kind === 'silver') {
+    const purity = Number(x.purity);
+    if (!PURITIES[kind].includes(purity)) no(`Choose how pure the ${kind} is.`);
+    if (!shares) no('Say how many grams you have.');
+    return { ...h, purity };
+  }
+  if (kind === 'cash') { if (!(symbol in CURRENCIES) && symbol !== cur()) no('Choose the currency from the list.'); if (!shares) no('Say how much you have.'); if (symbol === cur()) delete h.paid; return { ...h, symbol }; }
+  if (kind === 'crypto') { if (!isKey(`CRYPTO:${symbol}`)) no('Choose the coin, or type its short name, like BTC.'); if (!shares) no('Say how much you have.'); return { ...h, symbol }; }
+  if (!name) no('Give it a name.');
+  if (kind === 'fund') { if (!shares) no('Say how many units you have.'); return h; }
+  const money = currency !== cur() ? { currency } : {};
+  if (kind === 'other') return { ...h, ...money };
+  if (!shares) no('Say how much is in the certificate.');
+  const rate = size(x.rate), until = isDay(x.until) ? String(x.until).slice(0, 10) : '';
+  if (rate > 100) no('The interest is a percentage a year, like 16.');
+  delete h.paid; return { ...h, ...money, ...(rate ? { rate } : {}), ...(until ? { until } : {}) };
+}
+
+/** Add one or change one. What the market prices is priced at once, so that it never starts as "no price yet" when it can be helped. */
+async function saveHolding(from: Start, x: Partial<Record<keyof Holding, unknown>> & { price?: unknown; gram?: unknown }) {
+  const h = await getKv(from.env, 'holdings', EMPTY.holdings()), today = cairo().slice(0, 10), typed = Number(x.price) > 0 && Number(x.price) < 1e12 ? Number(x.price) : 0;
+  const old = x.id ? h.holdings.find(y => holdingId(y) === x.id) ?? no("This one isn't in your list any more.", 404) : undefined;
+  if (old && x.kind !== kindOf(old)) no("This can't be changed into something else. Remove it and add a new one.");
+  const next = readHolding(x, old), { kind } = next;
+  if (!old && kind === 'share' && h.holdings.some(y => kindOf(y) === 'share' && typedKey(y) === typedKey(next))) no(`${next.symbol} is already in your list. Open it there to change how many you have.`, 409);
+  if (!old && (kind === 'fund' || kind === 'other') && !typed) no(kind === 'fund' ? 'Say what one unit is worth now.' : 'Say what it is worth now.');
+  const keys = keysOf(next), fresh = keys.some(k => !h.prices[k]?.at.startsWith(today)) ? await quote(keys) : {};
+  Object.assign(h.prices, fresh);
+  if (typed) h.prices[typedKey(next)] = { price: typed, at: today, ...(next.currency ? { currency: next.currency } : {}) };
+  // the source answered, and doesn't know this name
+  const main = kind === 'share' || kind === 'crypto' ? keys[0] : '';
+  if (fresh && main && !old && !h.prices[main]) no(kind === 'share' ? `No price was found for ${next.symbol} in ${MARKETS[next.market!]?.[0] ?? next.market}. Check the symbol, or type its price.` : `No price was found for ${next.symbol}. Check its short name.`);
+  if (kind === 'share' && h.prices[main]) { const c = h.prices[main].currency; if (c) next.currency = c; else delete next.currency; }
+  if ((kind === 'gold' || kind === 'silver') && x.gram !== undefined) {
+    const gram = Number(x.gram), { [kind]: _, ...others } = h.gaps ?? {};
+    if (!gram) h.gaps = others;
+    else {
+      const world = gramPrice(kind, next.purity!, h.prices) ?? no("The world price isn't here yet, so the shop's price can't be compared with it. Save without it, and add it later.", 502), ratio = gram / world;
+      if (!(ratio >= 0.7 && ratio <= 1.5)) no(`A gram of this is ${egp(world)} ${cur()} on the world market, and ${egp(gram)} is too far from that. Type the price of one gram.`);
+      h.gaps = { ...others, [kind]: { ratio: Number(ratio.toPrecision(9)), at: today } };
+    }
+  }
+  h.holdings = old ? h.holdings.map(y => (y === old ? next : y)) : [...h.holdings, next];
+  h.prices = usedPrices(h.holdings, h.prices);
+  await save(from, { holdings: h });
+  return { ok: true, id: holdingId(next), ...h };
 }
 
 // ---------- the weekly summary ----------
@@ -1265,7 +1340,7 @@ export default {
           lastTest, lastCopy, unknownCards: cards.filter(c => c.card && !config().accounts.some(a => a.numbers.includes(c.card!))).map(c => ({ last4: c.card!, count: c.n })),
           lastSms: last[0]?.received_at ?? null, coverage: state.coverage,
           anchors: { current: latest(idOf('current')), credit: latest(idOf('credit')) },
-          pricesAt: Object.values(holdings.prices).map(p => p.at).sort().at(-1) ?? null,
+          pricesAt: Object.entries(holdings.prices).filter(([k]) => !k.startsWith('h-')).map(([, p]) => p.at).sort().at(-1) ?? null,   // not the ones you typed
         });
       }
 
@@ -1380,6 +1455,19 @@ export default {
       }
 
       if (route === 'POST /api/prices/refresh') return json(await refreshPrices(env));
+      if (route === 'GET /api/prices') {
+        const keys = (url.searchParams.get('keys') ?? '').split(',').filter(isKey).slice(0, 6), h = await getKv(env, 'holdings', EMPTY.holdings());
+        const ask = url.searchParams.has('kept') ? keys.filter(k => !h.prices[k]) : keys;   // kept: the same price as in the list, when there is one
+        const prices = { ...h.prices, ...(ask.length ? await quote(ask) : {}) };
+        return json({ prices: Object.fromEntries(Object.entries(prices).filter(([k]) => keys.includes(k) || k.startsWith('FX:'))), gaps: h.gaps ?? {} });
+      }
+      if (route === 'GET /api/prices/find') {
+        const words = line(url.searchParams.get('q'), 40), mine = config().prices.market;
+        if (words.length < 2) return json({ shares: [] });
+        const look = async (q: string) => { const rows = await Promise.all(findQuestions(q, mine).map(askSource)); if (rows.every(r => !r)) no(AWAY, 502); return readFound(rows.flatMap(r => r ?? []), words, mine); };
+        const found = await look(words), longest = longestWord(words);
+        return json({ shares: found.length || !longest ? found : await look(longest) });
+      }
 
       // ---- closing months with bank statements (the heavy part runs in the browser) ----
       if (route === 'GET /api/close/inputs') {
@@ -1418,18 +1506,15 @@ export default {
         return json({ ok: true, frozen: n, coverage: next.coverage, usualMonth: b.stats?.typical });
       }
 
-      if (route === 'POST /api/holdings' || route === 'DELETE /api/holdings') {
-        const h = await getKv(env, 'holdings', EMPTY.holdings());
-        if (route === 'DELETE /api/holdings') {
-          const sym = url.searchParams.get('symbol') ?? '';
-          h.holdings = h.holdings.filter(x => x.symbol !== sym); delete h.prices[sym];
-        } else {
-          const x = await body<Holding & { price?: number }>(), size = (v: unknown) => { const n = Number(v); return n > 0 && n < 1e9 ? n : 0; };
-          const symbol = line(x.symbol, 20).toUpperCase(), shares = size(x.shares), avgCost = size(x.avgCost), price = size(x.price);
-          if (!symbol || !shares || !avgCost) no('A share needs its symbol, how many you have and what you paid for each.');
-          h.holdings = [...h.holdings.filter(y => y.symbol !== symbol), { symbol, market: line(x.market, 10).toUpperCase() || config().prices.market, shares, avgCost, ...(isDay(x.since) ? { since: x.since } : {}) }];
-          if (price) h.prices[symbol] = { price, at: cairo().slice(0, 10) };
-        }
+      if (route === 'POST /api/holdings') {
+        // without a kind it's from a screen made before version 8: a share, by its symbol
+        const x = await body<Parameters<typeof saveHolding>[1]>();
+        if (x.kind === undefined && x.id === undefined) { const symbol = line(x.symbol, 20).toUpperCase(), old = (await getKv(env, 'holdings', EMPTY.holdings())).holdings.find(y => kindOf(y) === 'share' && y.symbol === symbol); x.kind = 'share'; if (old) x.id = holdingId(old); }
+        return json(await saveHolding(from, x));
+      }
+      if (route === 'DELETE /api/holdings') {
+        const h = await getKv(env, 'holdings', EMPTY.holdings()), id = url.searchParams.get('id') ?? url.searchParams.get('symbol') ?? '';
+        h.holdings = h.holdings.filter(x => holdingId(x) !== id && !(url.searchParams.has('symbol') && kindOf(x) === 'share' && x.symbol === id)); h.prices = usedPrices(h.holdings, h.prices);
         await save(from, { holdings: h });
         return json({ ok: true, ...h });
       }
@@ -1521,7 +1606,7 @@ export default {
       return json({ error: 'not found' }, 404);
     } catch (e) { if (e !== OUTDATED || go === 8) return failed(e); }
   },
-  // every hour (see wrangler.jsonc triggers): new places are sorted, and share prices fetched at the market's closing hour on trading days (Settings → Data → Share prices)
+  // every hour (see wrangler.jsonc triggers): new places are sorted, and once a day, when your market has closed, prices are fetched (Settings → Prices)
   async scheduled(_event: ScheduledController, base: Env, ctx: ExecutionContext) {
     const env = { ...base };
     ctx.waitUntil((async () => {
@@ -1529,7 +1614,7 @@ export default {
       const now = cairo(), p = config().prices, weekday = new Date(`${now.slice(0, 10)}T12:00:00Z`).getUTCDay();
       // what was left behind: pieces of a copy that never finished restoring, old sign-in codes and counts of wrong passwords
       await env.DB.prepare("DELETE FROM kv WHERE (key >= 'restore:' AND key < 'restore;' OR key >= 'pair:' AND key < 'pair;' OR key >= 'try:' AND key < 'try;') AND updated_at < datetime('now', '-1 day')").run();
-      if (Number(now.slice(11, 13)) === p.hour && p.days.includes(weekday)) { const r = await refreshPrices(env); console.log('prices', r.updated); }
+      if (Number(now.slice(11, 13)) === p.hour) { const r = await refreshPrices(env, !p.days.includes(weekday)); console.log('prices', r.updated.length); }
     })().catch(e => console.error('prices failed', e)).then(() => sortNew(env)).catch(e => console.error('sorting failed', e)));
   },
 } satisfies ExportedHandler<Env>;

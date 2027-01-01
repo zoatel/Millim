@@ -805,6 +805,15 @@ pre.report { margin: 0; max-height: 240px; padding: 12px 14px; overflow: auto; o
 .sheet-body > :is(.intro, .meta-line, p:not([class])):first-child, .sheet-body > .intro { margin: 0; color: var(--muted); font-size: 15px; line-height: 21px; }
 /* an amount holds its unit inside the field */
 .amount-input { position: relative; } .amount-input .unit { position: absolute; right: 14px; pointer-events: none; } .amount-input:has(.unit) .control { width: 100%; padding-right: 54px; }
+/* ...or a currency to choose, in the same place */
+.amount-input.with-pick .num { width: 100%; padding-right: 92px; } .amount-input .unit-pick { position: absolute; right: 4px; width: auto; min-height: 0; height: calc(100% - 8px); padding: 0 32px 0 12px; border: 0; border-radius: 9px; background-color: transparent; color: var(--muted); }
+.field .may { margin-left: 4px; color: var(--muted); font-weight: 400; }
+input[type="date"].control { appearance: none; min-width: 0; text-align: left; } input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+.rows { transition: opacity 160ms; } .rows[aria-busy="true"] { opacity: .45; }
+:is(.hint, .note) a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+/* what it comes to, as you type */
+.worth { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 64px; margin: 2px 0 0; padding: 10px 16px; border-radius: 14px; background: var(--field); } .worth > span:first-child { font-weight: 500; } .worth .total { font-size: 17px; line-height: 24px; font-weight: 600; }
+.center { margin: 0; text-align: center; } .sheet-body > p.about:not(.meta-line, .hint) + .field { margin-top: 0; } .amount-input:has(.unit.wide) .control { padding-right: 84px; } .center > .link { min-height: 44px; } .field > .link { align-self: flex-start; } .center > .link, .field > .link, .cat-field > .link { flex: none; color: var(--link); font-size: 15px; }
 /* one of a few, chosen with a circle */
 :is(.choice, .deposit-list) input[type="radio"] { appearance: none; flex: none; width: 22px; height: 22px; margin: 0; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--control); cursor: pointer; transition: box-shadow 140ms var(--ease); }
 :is(.choice, .deposit-list) input[type="radio"]:checked { box-shadow: inset 0 0 0 7px var(--accent); background: #fff; }

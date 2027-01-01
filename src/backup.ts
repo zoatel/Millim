@@ -2,6 +2,8 @@
  * One file with everything in Millim, to keep somewhere else or to move to another Cloudflare account.
  * Made and read in the browser; the Worker only hands out rows and puts them back (see "a copy of your data" in worker/index.ts).
  */
+import { KINDS } from './assets/holdings.ts';
+
 export const FORMAT = 1;               // raise it when older versions of Millim couldn't read the file
 export const PARTS = ['sms', 'entries', 'kv'] as const;
 export type Part = (typeof PARTS)[number];
@@ -60,7 +62,8 @@ const VALUES: Record<string, Shape> = {
     'guess?': { 'depositFrom?': amount, 'salaryFromDay?': amount, 'interestUpTo?': amount, 'smallCardFeeUnder?': amount }, 'prices?': { 'market?': text, 'hour?': amount, 'days?': [amount] },
   },
   budgets: { 'total?': amount, categories: { '*': amount } },
-  holdings: { holdings: [{ symbol: text, shares: amount, avgCost: amount, 'market?': text }], prices: { '*': { price: amount, at: text } } },
+  holdings: { holdings: [{ symbol: text, shares: amount, avgCost: amount, 'market?': text, 'id?': text, 'kind?': x => (KINDS as readonly unknown[]).includes(x), 'paid?': amount, 'name?': text, 'currency?': text, 'purity?': amount, 'rate?': amount, 'until?': day }],
+    prices: { '*': { price: amount, at: text, 'currency?': text } }, 'gaps?': { '*': { ratio: amount, at: day } } },
   subscriptions: { added: [{ id: text, name: text, amount, cadence: text, day: amount, 'month?': amount, 'match?': text }], hidden: [text] },
 };
 export const isState = (x: unknown) => fits(x, STATE);

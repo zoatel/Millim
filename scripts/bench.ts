@@ -15,8 +15,10 @@ import { realAi } from './realAi.ts';
 const [what, arg, ...rest] = process.argv.slice(2), opt = (k: string) => { const i = rest.indexOf(`--${k}`); return i < 0 ? undefined : rest[i + 1]; };
 if (!what || !arg) { console.log(readFileSync(import.meta.filename, 'utf8').split('\n').filter(l => l.startsWith('//')).join('\n')); process.exit(1); }
 const now = opt('now'); if (now) setClock(now);
+// --prices: investments ask the real price source (never with your own data: the names of what you hold would be sent)
+const net = rest.includes('--prices') ? globalThis.fetch : undefined;
 // --ai: sorting places asks the real AI, in the account wrangler is signed in to (it uses the day's free allowance)
-const s = await startServer({ root: opt('root'), file: opt('db'), password: 'a-test-password', ai: rest.includes('--ai') ? await realAi(true) : undefined });
+const s = await startServer({ root: opt('root'), file: opt('db'), password: 'a-test-password', net, ai: rest.includes('--ai') ? await realAi(true) : undefined });
 
 if (what === 'serve') {
   createServer(async (q, a) => {

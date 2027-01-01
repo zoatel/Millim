@@ -449,19 +449,19 @@ test('the app\'s files: only its own scripts may run, and no other page can hold
 
 test('the hourly job fetches prices at the market\'s hour on its days', async () => {
   let asked = 0; const { s, post, get } = await start({ net: (async () => { asked++; return Response.json({ data: [{ s: 'EGX:TESTX', d: [20, 'EGP'] }] }); }) as typeof fetch });
-  await post('holdings', { symbol: 'TESTX', shares: 5, avgCost: 10 });
-  for (const at of ['2026-07-05T10:30:00Z', '2026-07-03T12:30:00Z']) { setClock(at); await s.cron(); } assert.equal(asked, 0);   // 13:30, and a Friday
-  setClock('2026-07-05T12:30:00Z'); await s.cron(); assert.equal(asked, 1); assert.equal((await get('summary')).investments.value, 100);
+  await post('holdings', { symbol: 'TESTX', shares: 5, avgCost: 10 }); assert.equal(asked, 1);     // priced as it's added
+  for (const at of ['2026-07-05T10:30:00Z', '2026-07-03T12:30:00Z']) { setClock(at); await s.cron(); } assert.equal(asked, 1);   // 13:30, and a Friday
+  setClock('2026-07-05T12:30:00Z'); await s.cron(); assert.equal(asked, 2); assert.equal((await get('summary')).investments.value, 100);
 });
 
-test('prices: one market that does not answer does not hold up the others, and shares edited meanwhile stay', async () => {
-  let during: () => Promise<unknown> = async () => {};
-  const { s, get, post } = await start({ net: (async (u: string) => { await during(); if (/egypt/.test(String(u))) return new Response('no', { status: 500 }); return Response.json({ data: [{ s: 'NASDAQ:TESTY', d: [12.5, 'USD'] }] }); }) as typeof fetch });
+test('prices: a name without an answer does not hold up the others, and shares edited meanwhile stay', async () => {
+  let during: () => Promise<unknown> = async () => {}, up = false;
+  const { s, get, post } = await start({ net: (async () => { await during(); return up ? Response.json({ data: [{ s: 'NASDAQ:TESTY', d: [12.5, 'USD'] }, { s: 'FX_IDC:USDEGP', d: [50, 'EGP'] }] }) : new Response('no', { status: 500 }); }) as typeof fetch });
   await post('holdings', { symbol: 'testx', shares: 5, avgCost: 10.12345 }); await post('holdings', { symbol: 'TESTY', market: 'NASDAQ', shares: 2, avgCost: 10 });
-  during = async () => { during = async () => {}; await post('holdings', { symbol: 'TESTX', shares: 9, avgCost: 10.12345 }); };
-  assert.deepEqual((await post('prices/refresh')).updated, ['TESTY 12.5']);
-  const { positions } = (await get('summary')).investments; assert.deepEqual(positions.map((p: { symbol: string; shares: number }) => [p.symbol, p.shares]).sort(), [['TESTX', 9], ['TESTY', 2]]);
-  await s.call('DELETE', 'holdings?symbol=TESTY'); const r = await s.call('POST', 'prices/refresh', {}); assert.equal(r.status, 502); assert.match(r.j.error, /isn't answering/);
+  up = true; during = async () => { during = async () => { up = false; }; await post('holdings', { symbol: 'TESTX', shares: 9, avgCost: 10.12345 }); up = true; };
+  assert.deepEqual((await post('prices/refresh')).updated, ['NASDAQ:TESTY 12.5', 'FX:USD 50']);
+  const { positions } = (await get('summary')).investments; assert.deepEqual(positions.map((p: { symbol: string; shares: number; value?: number }) => [p.symbol, p.shares, p.value]).sort(), [['TESTX', 9, undefined], ['TESTY', 2, 1250]]);
+  await s.call('DELETE', 'holdings?symbol=TESTY'); up = false; const r = await s.call('POST', 'prices/refresh', {}); assert.equal(r.status, 502); assert.match(r.j.error, /isn't answering/);
 });
 
 test('several bank messages in one text are each saved, once', async () => {

@@ -1,6 +1,16 @@
 {
   "changes": [
     {
+      "version": 8,
+      "date": "2027-01-01",
+      "what": [
+        "Investments takes more than Egyptian shares: gold and silver by weight, dollars and other currencies, crypto, funds, bank certificates, and anything else with a value",
+        "Shares are found by the company's name, in Egypt, the US, the Gulf and Europe",
+        "Gold is worth what shops in Egypt pay for it that day, from Gramaty. If your shop pays something else, type it once and Millim keeps the difference",
+        "Prices of everything come by themselves, once a day"
+      ]
+    },
+    {
       "version": 7,
       "date": "2027-01-01",
       "what": [
