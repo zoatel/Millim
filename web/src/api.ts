@@ -1,6 +1,7 @@
 // API client. The token is pasted once and kept in this browser only (localStorage).
 import type { NextBill, Plan } from '../../src/ledger/installments.ts';
 import type { PaidWith, Position } from '../../src/assets/holdings.ts';
+import type { Ahead, Item, MonthEnd, Pay } from '../../src/ledger/coming.ts';
 import { cairoToday } from './format.ts';
 const KEY = 'millim.token', OWN = 'millim.own';   // own: the token is this device's alone
 export const getToken = () => localStorage.getItem(KEY);
@@ -152,6 +153,9 @@ export interface CardData {
   owed: number; available: number; limit: number; at?: string; fromStatement?: boolean; installmentsLeft: number; currentCycle: number; latest: string;
   statement?: NonNullable<Summary['accounts']['credit']['statement']>; plans: CardPlan[]; check?: { month: string; difference: number }; next: NextBill;
 }
+export type ComingItem = Item;
+/** What's due, what's free until the salary, and what the month will come to (src/ledger/coming.ts). */
+export interface ComingData extends Ahead { owed: number; came: Pay[]; /** nothing newer than this statement is known */ balanceFrom?: string; month: (MonthEnd & { name: string; usual: number }) | null }
 export interface MonthRow { incomplete?: boolean; month: string; spent: number; oneOff: number; grouped?: number; household: number; income: Record<string, number>; categories: Record<string, number> }
 export interface History { updatedAt: string; typical: number; average: number; usual: Record<string, number>; /** the months it's worked out from */ usualFrom?: string; usualTo?: string; months: MonthRow[] }
 export interface NameStats { name: string; in: number; inCount: number; out: number; outCount: number; last: string }

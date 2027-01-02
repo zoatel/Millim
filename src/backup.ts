@@ -64,7 +64,8 @@ const VALUES: Record<string, Shape> = {
   budgets: { 'total?': amount, categories: { '*': amount } },
   holdings: { holdings: [{ symbol: text, shares: amount, avgCost: amount, 'market?': text, 'id?': text, 'kind?': x => (KINDS as readonly unknown[]).includes(x), 'paid?': amount, 'name?': text, 'currency?': text, 'purity?': amount, 'rate?': amount, 'until?': day }],
     prices: { '*': { price: amount, at: text, 'currency?': text } }, 'gaps?': { '*': { ratio: amount, at: day } } },
-  subscriptions: { added: [{ id: text, name: text, amount, cadence: text, day: amount, 'month?': amount, 'match?': text }], hidden: [text] },
+  subscriptions: { added: [{ id: text, name: text, amount, cadence: text, day: amount, 'month?': amount, 'match?': text, 'from?': day, 'added?': day, 'paid?': [{ due: day, on: day }], 'not?': [day] }], hidden: [text] },
+  planned: [{ id: text, name: text, amount, date: day, added: day, 'paid?': day, 'not?': [day] }],
 };
 export const isState = (x: unknown) => fits(x, STATE);
 /** A row of settings as it's stored: JSON, and for what every screen reads, of the right kind. */

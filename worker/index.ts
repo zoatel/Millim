@@ -23,8 +23,11 @@
  *   POST /api/places/sorted { items }                     ← keep those answers, as rules marked `by: 'ai'`; yours stay as they are
  *   GET  /api/budgets   · POST /api/budgets { category | "total", amount | null }   ← monthly limits
  *   GET  /api/weekly                                      ← the Sunday summary (for a scheduled Shortcut)
+ *   GET  /api/coming                                      ← what's due, what's free until your salary, and what this month will come to
+ *   POST /api/coming { id?, name?, amount?, date?, paid?, not? } · DELETE ?id=…   ← add / change something you know is coming, say it's paid, or that a payment isn't it
+ *   POST /api/coming { id, due, paid? | not? }              ← the same for one time of something you added that repeats
  *   GET  /api/subscriptions                               ← recurring charges (found + added by you), with fees
- *   POST /api/subscriptions { id?, name, amount, cadence, day, month?, fx? } · DELETE ?id=…   ← add / change / remove yours
+ *   POST /api/subscriptions { id?, name, amount, cadence, day, month?, fx?, match?, from? } · DELETE ?id=…   ← add / change / remove yours
  *   POST /api/subscriptions/hide { name, hidden }         ← hide a found one that isn't a subscription
  *   POST /api/prices/refresh                              ← fetch the prices of what you hold now (also runs daily after the market closes)
  *   GET  /api/prices?keys=XAU,FX:USD,EGX:COMI&kept?       ← prices of these { prices, gaps }, now or as last kept (saves nothing) · GET /api/prices/find?q=…   ← shares by name
@@ -69,6 +72,7 @@ import type { Entry } from '../src/ledger/build.ts';
 import { applyPlaces, bareName, nameLetters, norm, normExact, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
 import { computeStats, STATS_VERSION, type Stats } from '../src/live/stats.ts';
 import { type Cadence, detectSubscriptions, nextCharge, trackCharges } from '../src/ledger/subscriptions.ts';
+import { ahead, dailySpending, daysTo, duesOf, monthEnd, monthLastDay, monthlyParts, openDue, paidAs, paidOnTime, payCame, paydays, paysIn, settle, type MonthDays, type Pay, type Planned, type Settled, type Untied } from '../src/ledger/coming.ts';
 import { reapply } from '../src/ledger/finalize.ts';
 import { applyCashDeposits, type CashPayback } from '../src/ledger/household.ts';
 import { applySpread, monthsBetween, statementOf, type ManualPlan } from '../src/ledger/installments.ts';
@@ -103,7 +107,8 @@ interface Holdings { holdings: Holding[]; prices: Prices; gaps?: Gaps }
 /** Monthly limits you set. `total`, when set, replaces the usual month as the month's target. */
 interface Budgets { total?: number | null; categories: Record<string, number> }
 /** Subscriptions you add yourself (paid in cash, by another card, or just to keep an eye on). */
-interface ManualSub { id: string; name: string; amount: number; cadence: 'monthly' | 'yearly'; day: number; month?: number; fx?: boolean; match?: string }
+/** Without `match` it isn't tied to a place: `Untied` in src/ledger/coming.ts says what the rest is. */
+interface ManualSub extends Untied { fx?: boolean; match?: string }
 interface SubPrefs { added: ManualSub[]; hidden: string[] }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -320,6 +325,7 @@ const EMPTY = {
   holdings: (): Holdings => ({ holdings: [], prices: {} }),
   budgets: (): Budgets => ({ categories: {} }),
   subscriptions: (): SubPrefs => ({ added: [], hidden: [] }),
+  planned: (): Planned[] => [],
 };
 async function getKv<T>(env: Env, key: string, fallback: T): Promise<T> {
   const [row] = await read(env, 'SELECT value FROM kv WHERE key = ?', key);
@@ -348,7 +354,7 @@ const OUTDATED = new Error('Something else was being saved at the same time. Try
  * Save what a request worked out, all of it or nothing, and only on top of what it read: two phones, a message arriving or
  * the price fetch can't undo each other's changes. `closed`: it can change closed months.
  */
-async function save(from: Start, values: { state?: LiveState; config?: AppConfig; holdings?: Holdings; budgets?: Budgets; subscriptions?: SubPrefs }, closed = false, more: D1PreparedStatement[] = []): Promise<void> {
+async function save(from: Start, values: { state?: LiveState; config?: AppConfig; holdings?: Holdings; budgets?: Budgets; subscriptions?: SubPrefs; planned?: Planned[] }, closed = false, more: D1PreparedStatement[] = []): Promise<void> {
   const { env } = from;
   try {
     await env.DB.batch([
@@ -360,7 +366,7 @@ async function save(from: Start, values: { state?: LiveState; config?: AppConfig
 }
 
 // Bump when a kept shape changes, or when Millim learns new places: a deploy then never shows an old answer.
-const CACHE_VERSION = 18;
+const CACHE_VERSION = 19;
 /**
  * A worked-out answer, kept as text until something it depends on changes (its key holds the count it was made at).
  * If something changed while it was being worked out, it's given but not kept.
@@ -416,6 +422,8 @@ async function cardPurchases(from: Start, { day, amounts }: { day?: string; amou
 const isPersonal = (e: { type: string; category: string; currency?: string; group?: string }) => e.type === 'expense' && e.category !== 'Household' && (e.currency ?? cur()) === cur() && !e.group;
 const incomeKind = (c: string) => (c === 'Salary' || c === 'Extra work' ? 'work' : c === 'Family' ? 'family' : c === 'Interest' ? 'interest' : 'other');
 
+const missingIn = (state: LiveState, month: string) => { const gap = missingDays(state); return gap && gap.from.slice(0, 7) <= month && gap.to.slice(0, 7) >= month ? { from: gap.from.startsWith(month) ? gap.from : `${month}-01`, to: gap.to } : null; };
+
 /** One month's sums, as History shows them. */
 interface MonthSum { month: string; spent: number; oneOff: number; grouped: number; household: number; income: Record<string, number>; categories: Record<string, number> }
 function sumMonths(months: Map<string, MonthSum>, entries: Entry[]) {
@@ -434,13 +442,14 @@ function sumMonths(months: Map<string, MonthSum>, entries: Entry[]) {
  * What the closed months come to: the usual month and each month's sums, and their places. A new message doesn't change them,
  * so years of history are read once, for both.
  */
-interface Closed { 'closed-months': { stats: Stats; months: MonthSum[] }; 'closed-places': { groups: Tally[] } }
+interface Closed { 'closed-months': { stats: Stats; months: MonthSum[]; days: MonthDays[]; pays: Pay[] }; 'closed-places': { groups: Tally[] } }
 async function closedPart<K extends keyof Closed>(from: Start, name: K): Promise<Closed[K]> {
   return JSON.parse(await kept(from, name, 'closed', async () => {
     const { coverage, incomplete, rules } = from.state, all = Object.keys(coverage).length ? await frozenEntries(from) : [], months = new Map<string, MonthSum>(), groups = new Map<string, Tally>();
     sumMonths(months, all); tally(groups, all, placeRules(rules));
+    const stats = computeStats(all.map(e => ({ month: e.date.slice(0, 7), type: e.type, category: e.category, amount: e.amount, oneOff: !!e.oneOff })), coverage, incomplete);
     const both: Closed = { 'closed-places': { groups: [...groups.values()] },
-      'closed-months': { stats: computeStats(all.map(e => ({ month: e.date.slice(0, 7), type: e.type, category: e.category, amount: e.amount, oneOff: !!e.oneOff })), coverage, incomplete), months: [...months.values()] } };
+      'closed-months': { stats, months: [...months.values()], days: stats.from ? dailySpending(all, stats.from, stats.to!, incomplete) : [], pays: paysIn(all).slice(-24) } };
     const other = name === 'closed-months' ? 'closed-places' : 'closed-months';
     await keep(from, other, 'closed', both[other]);
     return both[name];
@@ -480,7 +489,7 @@ async function summary(from: Start, live: LiveResult) {
   const over = !stats.months ? undefined : categories.filter(c => c.amount > 0 && c.name !== 'Paid back by friends').map(c => ({ ...c, excess: c.amount - c.usual }))
     .filter(c => c.excess > 300 && c.amount > c.usual * 1.5).sort((a, b) => b.excess - a.excess)[0];
   // days this month that no statement or message covers yet: comparing the rest with a whole month would mislead
-  const gap = missingDays(state), missing = gap && gap.from.slice(0, 7) <= month && gap.to.slice(0, 7) >= month ? { from: gap.from.startsWith(month) ? gap.from : `${month}-01`, to: gap.to } : null;
+  const missing = missingIn(state, month);
   const target = missing ? 0 : budgets.total || stats.typical;          // your budget for the month, or your usual month
   const pace = r2((target * day) / days);                  // where the target would be by today
 
@@ -854,10 +863,119 @@ async function payments(from: Start) {
   return { payments: [...JSON.parse(closed).payments as ReturnType<typeof these>, ...these(live.entries)].sort((a, b) => b.date.localeCompare(a.date)) };
 }
 
+// ---------- what's paid again and again ----------
+
+/**
+ * The ones found and the ones you added, with the next day each is due, and the days each was charged on. `settled`: what you
+ * added to Coming up, once or again and again, with what paid it: together, so that one payment pays one thing.
+ */
+async function subscriptions(from: Start, now?: LiveResult) {
+  const { env, state } = from, today = cairo().slice(0, 10), [prefs, planned] = await Promise.all([getKv(env, 'subscriptions', EMPTY.subscriptions()), getKv(env, 'planned', EMPTY.planned())]);
+  type Charges = Record<string, ReturnType<typeof trackCharges>>;
+  // found ones, the charges of the ones you tied to a transaction, and payments of the others' amount: worked out once a day, or when anything changes
+  const found: { subscriptions: ReturnType<typeof detectSubscriptions>; tracked: Charges; paid: Record<string, string[]>; settled: Settled[] } = JSON.parse(await kept(from, 'subs', 'all', async () => {
+    const [frozen, live] = await Promise.all([frozenEntries(from), now ?? loadLive(from)]);
+    const all = [...frozen, ...live.entries].filter(e => !e.id.startsWith('inst-'));   // an installment isn't a subscription
+    const tracked: Charges = {}, paid: Record<string, string[]> = {}, untied = prefs.added.filter(a => !a.match);
+    // a charge in the days nobody told us about isn't a missed one: judge as of the last day we know, until a month of messages is in
+    const gap = missingDays(state), known = gap && Date.parse(today) - Date.parse(gap.to) < 35 * 864e5 ? dayBefore(gap.from) : null;
+    const ahead = <T extends { next: string; dayOfMonth: number; cadence: Cadence }>(x: T): T => { // the next date is the next one from today
+      let next = x.next; if (known) while (next < today) next = nextCharge(next, x.dayOfMonth, x.cadence);
+      return { ...x, next }; };
+    for (const a of prefs.added) if (a.match) { const t = trackCharges(all, a.match, a.amount, a.cadence, known ?? cairo()); tracked[a.id] = t && ahead({ ...t, cadence: a.cadence }); }
+    for (const a of untied) paid[a.id] = paidOnTime(a, all.filter(e => paidAs(e, a.amount)).map(e => e.date.slice(0, 10))).slice(-24);
+    return { updatedAt: cairo(), subscriptions: detectSubscriptions(all, known ?? cairo()).map(ahead), tracked, paid, settled: settle([...planned, ...untied.flatMap(a => duesOf(a, today))], all) };
+  }));
+  // the same place and about the same price is the one you added; another price there is another subscription
+  const yours = (x: { name: string; amount: number }) => prefs.added.some(a => { const t = found.tracked[a.id], price = t?.amount ?? a.amount;
+    return a.match ? (sameName(a.match, x.name) || sameName(t?.name, x.name)) && Math.abs(x.amount - price) <= price * 0.25 : sameName(a.name, x.name); });
+  return { settled: found.settled, list: [
+    ...found.subscriptions.filter(x => !yours(x)).map(x => ({ ...x, source: 'found' as const, hidden: prefs.hidden.some(n => n === x.name || shownName(n) === x.name) })),
+    ...prefs.added.map(a => {
+      const t = a.match ? found.tracked[a.id] : null, amount = t?.amount ?? a.amount, fee = a.fx || t?.fee ? fxOf(amount) : 0;
+      return { name: a.name, amount, fee, cadence: a.cadence, dayOfMonth: t?.dayOfMonth ?? a.day, charges: t?.charges ?? 0, last: t?.last ?? '',
+        next: t?.next ?? openDue(a, found.settled, today), status: t?.status ?? ('active' as const), hidden: false,
+        monthlyCost: r2(a.cadence === 'monthly' ? amount + fee : (amount + fee) / 12), source: 'added' as const, id: a.id, month: a.month, fx: !!a.fx, match: a.match, ...(t ? { account: t.account } : {}),
+        shared: !!t?.shared, charged: t?.charged ?? found.paid[a.id] ?? [] };
+    }),
+  ] };
+}
+const isActive = (x: { status: string; hidden: boolean }) => x.status !== 'stopped' && !x.hidden;
+
+// ---------- what's coming up ----------
+
+/** Up to your next salary: what's due, what's free, and what this month will probably come to (src/ledger/coming.ts). */
+async function coming(from: Start) {
+  const now = cairo(), today = now.slice(0, 10), ym = today.slice(0, 7), end = monthLastDay(ym), live = await loadLive(from);
+  const [closed, { list, settled }, frozen] = await Promise.all([closedMonths(from), subscriptions(from, live), frozenEntries(from, { month: ym })]);
+  const spent = r2([...frozen, ...live.entries.filter(e => e.date.startsWith(ym))].filter(isPersonal).reduce((t, e) => t + e.amount, 0)), owed = live.household.outstanding;   // (as the Overview counts it)
+  const pays = [...closed.pays, ...paysIn(live.entries)], current = live.balances[idOf('current')], card = hasCard() ? live.balances[idOf('credit')] : undefined, st = live.credit.statement;
+  // one that's more than a few days late has probably stopped
+  const repeating = list.filter(x => isActive(x) && x.status === 'active').map(x => ({ ...x, ...('match' in x && !x.match ? { repeats: x.cadence as Untied['cadence'] } : {}) }));
+  const own = monthlyParts(repeating.filter(x => !x.shared), closed.days, today, from.state.policy?.oneOffThreshold ?? POLICY.oneOffThreshold), once = settled.filter(p => !p.done && !p.repeats && p.date <= end).reduce((t, p) => t + p.amount, 0);
+  const month = missingIn(from.state, ym) ? null : monthEnd({ today, spent, typical: closed.stats.typical, months: closed.days, ...own, extra: r2(own.extra + once) });
+  const old = [current, card].filter(b => b?.fromStatement).map(b => b!.at.slice(0, 10)).sort()[0];   // the bank hasn't said anything since
+  return {
+    updatedAt: now, today,
+    ...ahead({ today, balance: current?.value, pays: paydays(pays, today, from.state.policy?.salaryParts), repeating, planned: settled,
+      ...(hasCard() ? { card: { known: !!card, next: live.card.next, ...(st && !st.paid ? { bill: { amount: st.unpaid, due: st.due } } : {}) } } : {}) }),
+    came: payCame(pays, today), ...(old ? { balanceFrom: old } : {}),
+    month: month && { name: MONTHS[+ym.slice(5) - 1], usual: closed.stats.typical, ...month },
+    owed: owed > 0 ? owed : 0,
+  };
+}
+const getComing = async (from: Start) => JSON.parse(await kept(from, 'coming', 'all', () => coming(from))) as Awaited<ReturnType<typeof coming>>;
+
+/** Add something that's coming, change it, or say it's paid (or that a payment isn't it). */
+function withPlanned(list: Planned[], b: Partial<Record<keyof Planned, unknown>>, today: string): { id: string; list: Planned[] } {
+  const old = b.id ? list.find(p => p.id === b.id) ?? no("This one isn't in your list any more.", 404) : undefined;
+  const name = b.name === undefined && old ? old.name : line(b.name, 80), amount = b.amount === undefined && old ? old.amount : amountOf(b.amount), date = b.date === undefined && old ? old.date : isDay(b.date) ? b.date.slice(0, 10) : '';
+  if (!name || !(amount > 0) || !date) no('It needs a name, an amount, and the day it is due.');
+  // (one that was removed comes back as it was: with the day it was added)
+  const added = old?.added ?? (isDay(b.added) && b.added.slice(0, 10) <= today ? b.added.slice(0, 10) : today), least = old ? today : [added, dayBefore(today, 120)].sort()[1];
+  if (date !== old?.date && (date < least || date > dayBefore(today, -3660))) no('Choose a day from today on.');
+  const not = [...new Set([...old?.not ?? [], ...(isDay(b.not) ? [b.not.slice(0, 10)] : [])])].slice(-20), paid = b.paid === undefined ? old?.paid : isDay(b.paid) ? b.paid.slice(0, 10) : undefined;
+  const next: Planned = { id: old?.id ?? randomHex(5), name, amount, date, added, ...(paid ? { paid } : {}), ...(not.length ? { not } : {}) };
+  // what's long past is only in the way
+  const others = list.filter(p => p !== old && p.date >= dayBefore(today, 120));
+  if (others.length >= 200) no('This list is full. Remove something first.');
+  return { id: next.id, list: [...others, next] };
+}
+
+/** The same for one time of something you added that repeats: paid (and when), not paid after all, or a payment that isn't it. */
+function withDue(added: ManualSub[], b: { id?: unknown; due?: unknown; paid?: unknown; not?: unknown }): ManualSub[] {
+  const m = added.find(a => a.id === b.id && !a.match) ?? no("This one isn't in your list any more.", 404), due = isDay(b.due) ? b.due.slice(0, 10) : no('Say which time of it you mean.');
+  const paid = b.paid === undefined ? m.paid : [...(m.paid ?? []).filter(p => Math.abs(daysTo(p.due, due)) > 10), ...(isDay(b.paid) ? [{ due, on: b.paid.slice(0, 10) }] : [])].slice(-24);
+  const not = isDay(b.not) ? [...new Set([...m.not ?? [], b.not.slice(0, 10)])].slice(-20) : m.not;
+  return added.map(a => (a === m ? { ...m, paid, not } : a));
+}
+
+/** "Coming up: Card bill 8,140 on Tue · Gym 600 tomorrow", or nothing. At most six days ahead: a weekday says which day. */
+function comingLine(items: { kind: string; name: string; amount: number; date: string }[], today: string, days: number): string {
+  const soon = items.filter(i => i.kind !== 'salary' && i.date >= today && daysTo(today, i.date) <= days).sort((a, b) => a.date.localeCompare(b.date));
+  const on = (d: string) => { const n = daysTo(today, d); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `on ${DAYS[new Date(d).getUTCDay()]}`; };
+  return soon.length ? `Coming up: ${soon.slice(0, 3).map(i => `${apart(i.name)} ${egp0(i.amount)} ${on(i.date)}`).join(' · ')}${soon.length > 3 ? ` · and ${soon.length - 3} more` : ''}` : '';
+}
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/**
+ * For a notification: what the new messages ticked off, so that a wrong tick is seen at once, and in the day's first one, a
+ * card bill or something you added that's due within three days.
+ */
+async function comingNotes(from: Start, live: LiveResult, messages: string[]): Promise<string[]> {
+  const today = cairo().slice(0, 10), st = live.credit.statement, [planned, prefs] = await Promise.all([getKv(from.env, 'planned', EMPTY.planned()), getKv(from.env, 'subscriptions', EMPTY.subscriptions())]);
+  const fresh = live.entries.filter(e => e.smsId && messages.includes(e.smsId)), first = !live.entries.some(e => e.smsId && e.date.startsWith(today) && !messages.includes(e.smsId));
+  const open = [...planned.filter(p => !p.paid), ...prefs.added.filter(a => !a.match).flatMap(a => duesOf(a, today)).filter(p => !p.paid)], near = (p: Planned) => p.date >= today && daysTo(today, p.date) <= 3;
+  // nothing is read or worked out when nothing can have changed
+  const settled = open.some(p => (first && near(p)) || fresh.some(e => paidAs(e, p.amount))) ? settle(open, [...await frozenEntries(from, { since: dayBefore(open.map(p => p.date).sort()[0], 7).slice(0, 7) }), ...live.entries]) : [];
+  const ticked = settled.filter(p => fresh.some(e => p.done?.day === e.date.slice(0, 10) && p.done.by === e.merchant && paidAs(e, p.amount))).map(p => p.name);
+  return [ticked.length ? `Ticked off as paid: ${ticked.map(n => apart(n)).join(', ')}` : '',
+    first ? comingLine([...(st && st.unpaid >= 0.01 ? [{ kind: 'bill', name: 'Card bill', amount: st.unpaid, date: st.due }] : []), ...settled.filter(p => !p.done && near(p)).map(p => ({ kind: 'planned', ...p }))], today, 3) : ''].filter(Boolean);
+}
+
 // ---------- the weekly summary ----------
 
 async function weekly(start: Start) {
-  const s = await getSummary(start);
+  const s = await getSummary(start), next = await getComing(start);
   const today = cairo().slice(0, 10), from = dayBefore(today, 6);
   const [live, frozen] = await Promise.all([loadLive(start), frozenEntries(start, { since: from.slice(0, 7) })]);
   const week = [...frozen, ...live.entries].filter(e => e.date.slice(0, 10) >= from && e.date.slice(0, 10) <= today && isPersonal(e));
@@ -869,7 +987,7 @@ async function weekly(start: Start) {
   const over = s.categories.filter(c => c.budget && c.amount > c.budget).map(c => `${c.name} is ${egp0(c.amount - c.budget!)} over budget`);
   const diff = spent - usualWeek;
   const title = `This week: ${egp0(spent)} ${cur()}` + (!usualWeek ? '' : ` · ${Math.abs(diff) < usualWeek * 0.05 ? 'about a usual week' : `${egp0(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than a ${s.targetKind === 'budget' ? 'budgeted' : 'usual'} week`}`);
-  const body = [top && `Most on: ${top}`, monthLine(s), ...over, s.review ? `${s.review} to review in Millim` : ''].filter(Boolean).join('\n');
+  const body = [top && `Most on: ${top}`, monthLine(s), ...over, comingLine([...next.before, ...next.after], today, 6), s.review ? `${s.review} to review in Millim` : ''].filter(Boolean).join('\n');
   return { ok: true, spent: r2(spent), usualWeek: r2(usualWeek), notify: { title, body } };
 }
 
@@ -995,8 +1113,9 @@ async function receive(env: Env, req: Request): Promise<Response> {
       else left.push(m);
     }
     const entries: Entry[] = [];
+    let live: LiveResult | undefined;
     if (left.length) {
-      const live = await loadLive(from), s = await summary(from, live);
+      live = await loadLive(from); const s = await summary(from, live);
       await keep(from, 'summary', 'all', s);
       for (const m of left) {
         const mine = live.entries.filter(e => e.smsId === m.id), note = m.parsed.kind === 'installment_plan' ? null : notification(m.parsed, mine, s, m.text);
@@ -1004,8 +1123,8 @@ async function receive(env: Env, req: Request): Promise<Response> {
       }
     }
     // one notification: the last message in full, and a line for each of the others
-    const last = notes.pop();
-    return smsReply({ ...saved, notify: last ? { title: last.title, body: [last.body, ...notes.reverse().map(n => `Also: ${n.title}`)].join('\n') } : null, entries });
+    const last = notes.pop(), due = last && live && !left.some(m => ['autopay_notice', 'card_statement'].includes(m.parsed.kind)) ? await comingNotes(from, live, left.map(m => m.id)).catch(() => []) : [];
+    return smsReply({ ...saved, notify: last ? { title: last.title, body: [last.body, ...notes.reverse().map(n => `Also: ${n.title}`), ...due].filter(Boolean).join('\n') } : null, entries });
   } catch (e) {
     console.error(e);
     return smsReply({ ...saved, notify: { title: 'Message saved', body: "Millim couldn't work out the totals just now. Open the app to see them." }, entries: [] });
@@ -1480,43 +1599,22 @@ export default {
 
       if (route === 'GET /api/weekly') return smsReply(await weekly(from));
 
+      if (route === 'GET /api/coming') return text(await kept(from, 'coming', 'all', () => coming(from)));
+      if (route === 'POST /api/coming') {
+        const b = await body<Partial<Record<keyof Planned | 'due', unknown>>>();
+        if (b.due !== undefined) { const prefs = await getKv(env, 'subscriptions', EMPTY.subscriptions()); await save(from, { subscriptions: { ...prefs, added: withDue(prefs.added, b) } }); return json({ ok: true }); }
+        const { id, list } = withPlanned(await getKv(env, 'planned', EMPTY.planned()), b, cairo().slice(0, 10));
+        await save(from, { planned: list });
+        return json({ ok: true, id });
+      }
+      if (route === 'DELETE /api/coming') {
+        await save(from, { planned: (await getKv(env, 'planned', EMPTY.planned())).filter(p => p.id !== url.searchParams.get('id')) });
+        return json({ ok: true });
+      }
+
       if (route === 'GET /api/subscriptions') {
-        const prefs = await getKv(env, 'subscriptions', EMPTY.subscriptions()), today = cairo().slice(0, 10);
-        type Charges = Record<string, ReturnType<typeof trackCharges>>;
-        // found ones and the charges of the ones you tied to a transaction: worked out once a day, or when anything changes
-        const found: { subscriptions: ReturnType<typeof detectSubscriptions>; tracked: Charges } = JSON.parse(await kept(from, 'subs', 'all', async () => {
-          const [frozen, live] = await Promise.all([frozenEntries(from), loadLive(from)]);
-          const all = [...frozen, ...live.entries].filter(e => !e.id.startsWith('inst-'));   // an installment isn't a subscription
-          const tracked: Charges = {};
-          // a charge in the days nobody told us about isn't a missed one: judge as of the last day we know, until a month of messages is in
-          const gap = missingDays(state), known = gap && Date.parse(today) - Date.parse(gap.to) < 35 * 864e5 ? dayBefore(gap.from) : null;
-          const ahead = <T extends { next: string; dayOfMonth: number; cadence: Cadence }>(x: T): T => { // the next date is the next one from today
-            let next = x.next; if (known) while (next < today) next = nextCharge(next, x.dayOfMonth, x.cadence);
-            return { ...x, next }; };
-          for (const a of prefs.added) if (a.match) { const t = trackCharges(all, a.match, a.amount, a.cadence, known ?? cairo()); tracked[a.id] = t && ahead({ ...t, cadence: a.cadence }); }
-          return { updatedAt: cairo(), subscriptions: detectSubscriptions(all, known ?? cairo()).map(ahead), tracked };
-        }));
-        const nextDate = (m: ManualSub) => {
-          const [y, mo] = today.split('-').map(Number), on = (yy: number, mm: number) => new Date(Date.UTC(yy, mm - 1, Math.min(m.day, new Date(Date.UTC(yy, mm, 0)).getUTCDate()))).toISOString().slice(0, 10);   // the 31st of a short month is its last day
-          const next = (i: number) => (m.cadence === 'yearly' ? on(y + i, m.month ?? mo) : on(y, mo + i));
-          return next(0) < today ? next(1) : next(0);
-        };
-        // the same place and about the same price is the one you added; another price there is another subscription
-        const yours = (x: { name: string; amount: number }) => prefs.added.some(a => { const t = found.tracked[a.id], price = t?.amount ?? a.amount;
-          return a.match ? (sameName(a.match, x.name) || sameName(t?.name, x.name)) && Math.abs(x.amount - price) <= price * 0.25 : sameName(a.name, x.name); });
-        const list = [
-          ...found.subscriptions.filter(x => !yours(x)).map(x => ({ ...x, source: 'found' as const, hidden: prefs.hidden.some(n => n === x.name || shownName(n) === x.name) })),
-          ...prefs.added.map(a => {
-            const t = a.match ? found.tracked[a.id] : null;
-            const amount = t?.amount ?? a.amount;
-            const fee = a.fx || t?.fee ? fxOf(amount) : 0;
-            return { name: a.name, amount, fee, cadence: a.cadence, dayOfMonth: t?.dayOfMonth ?? a.day, charges: t?.charges ?? 0, last: t?.last ?? '',
-              next: t?.next ?? nextDate(a), status: t?.status ?? ('active' as const), hidden: false,
-              monthlyCost: r2(a.cadence === 'monthly' ? amount + fee : (amount + fee) / 12), source: 'added' as const, id: a.id, month: a.month, fx: !!a.fx, match: a.match };
-          }),
-        ];
-        const active = list.filter(x => x.status !== 'stopped' && !x.hidden);
-        return json({ subscriptions: list, monthly: r2(active.reduce((t, x) => t + x.monthlyCost, 0)), fees: r2(active.reduce((t, x) => t + (x.fee && x.monthlyCost * x.fee / (x.amount + x.fee)), 0)) });
+        const { list } = await subscriptions(from), active = list.filter(isActive);
+        return json({ subscriptions: list.map(({ charged: _, shared: __, ...x }) => x), monthly: r2(active.reduce((t, x) => t + x.monthlyCost, 0)), fees: r2(active.reduce((t, x) => t + (x.fee && x.monthlyCost * x.fee / (x.amount + x.fee)), 0)) });
       }
 
       if (route === 'POST /api/subscriptions' || route === 'DELETE /api/subscriptions' || route === 'POST /api/subscriptions/hide') {
@@ -1531,8 +1629,8 @@ export default {
           const name = line(b.name, 80), amount = amountOf(b.amount), day = Number(b.day), month = Number(b.month), match = line(b.match, 200), within = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
           if (!name || !(amount > 0) || (b.cadence !== 'monthly' && b.cadence !== 'yearly') || !within(day, 31) || (b.cadence === 'yearly' && !within(month, 12)))
             return json({ error: 'A subscription needs a name, a price, monthly or yearly, and the day it is charged.' }, 400);
-          const id = prefs.added.find(a => a.id === b.id)?.id ?? randomHex(5);
-          prefs.added = [...prefs.added.filter(a => a.id !== id), { id, name, amount, cadence: b.cadence, day, ...(b.cadence === 'yearly' ? { month } : {}), fx: !!b.fx, ...(match ? { match } : {}) }];
+          const old = prefs.added.find(a => a.id === b.id), id = old?.id ?? randomHex(5), today = cairo().slice(0, 10), first = isDay(b.from) ? b.from.slice(0, 10) : old ? old.from : today;
+          prefs.added = [...prefs.added.filter(a => a.id !== id), { id, name, amount, cadence: b.cadence, day, ...(b.cadence === 'yearly' ? { month } : {}), fx: !!b.fx, ...(match ? { match } : { ...(first ? { from: first } : {}), ...(!old ? { added: today } : old.added ? { added: old.added } : {}), ...(old?.paid ? { paid: old.paid } : {}), ...(old?.not ? { not: old.not } : {}) }) }];
         }
         await save(from, { subscriptions: prefs });
         return json({ ok: true });

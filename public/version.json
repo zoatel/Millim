@@ -1,6 +1,17 @@
 {
   "changes": [
     {
+      "version": 11,
+      "date": "2027-01-02",
+      "what": [
+        "New screen, Coming up: what's free until your salary, after the card's bills and everything else that's due",
+        "It also says about how much this month will come to, and how sure that is",
+        "Open Your balance ahead there to see your account day by day until after your salary, also with your usual spending",
+        "Add what you know is coming, like rent or school: once, every month or every year. A payment of that amount around its day ticks it off, or you say it's paid",
+        "The Sunday summary says what's due next, the day's first notification does when it's within three days, and you're told when a payment ticks something off"
+      ]
+    },
+    {
       "version": 10,
       "date": "2027-01-02",
       "what": [

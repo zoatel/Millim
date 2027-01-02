@@ -1,7 +1,7 @@
 // Millim web app: shell, routes, sign-in.
 import { Fragment, render, type ComponentChildren } from 'preact';
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks';
-import { ChartColumn, CreditCard, ChevronLeft, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
+import { CalendarClock, ChartColumn, CreditCard, ChevronLeft, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
 import { allLoaded, api, forget, getToken, openLast, ownToken, setToken, type Summary } from './api.ts';
 import { go, jump, useRoute } from './nav.ts';
 import { NavButton } from './navButton.tsx';
@@ -10,6 +10,7 @@ import { cairoToday, MONTHS } from './format.ts';
 import { Overview } from './screens/Overview.tsx';
 import { Activity } from './screens/Activity.tsx';
 import { Card } from './screens/Card.tsx';
+import { Coming } from './screens/Coming.tsx';
 import { Review } from './screens/Review.tsx';
 import { MeetScreen, People } from './screens/People.tsx';
 import { History } from './screens/History.tsx';
@@ -33,6 +34,7 @@ const NAV = [
   { path: '/activity', name: 'Activity', icon: List, group: '' },
   { path: '/review', name: 'Review', icon: Inbox, group: '' },
   { path: '/budgets', name: 'Budgets', icon: Gauge, group: '' },
+  { path: '/coming', name: 'Coming up', icon: CalendarClock, group: '' },
   { path: '/card', name: 'Credit card', icon: CreditCard, group: 'Your money' },
   { path: '/subscriptions', name: 'Subscriptions', icon: Repeat, group: 'Your money' },
   { path: '/investments', name: 'Investments', icon: TrendingUp, group: 'Your money' },
@@ -61,7 +63,7 @@ function App() {
   const summary = useApi<Summary>('summary'), reviewCount = summary.data?.review ?? null, refreshCount = summary.reload;
   // what the other tabs need, fetched quietly once the first screen is up, so they open at once
   useEffect(() => {
-    const t = setTimeout(async () => { await allLoaded(); for (const x of [`entries?month=${cairoToday().slice(0, 7)}`, 'history', 'groups', 'review', 'budgets']) await api(x).catch(() => {}); sortQuietly(); }, 400);
+    const t = setTimeout(async () => { await allLoaded(); for (const x of [`entries?month=${cairoToday().slice(0, 7)}`, 'history', 'groups', 'review', 'budgets', 'coming']) await api(x).catch(() => {}); sortQuietly(); }, 400);
     return () => clearTimeout(t);
   }, []);
   useEffect(sayAfterReload, []);
@@ -78,6 +80,7 @@ function App() {
     : base === '/settings' ? <Settings key={k} start={arg} onChange={refreshCount} />
     : base === '/history' ? <History go={go} />
     : base === '/budgets' ? <Budgets onChange={refreshCount} />
+    : base === '/coming' ? <Coming go={go} />
     : base === '/card' && hasCard() ? <Card key={k} start={arg && decodeURIComponent(arg)} />
     : base === '/subscriptions' ? <Subscriptions />
     : base === '/investments' ? <Investments key={k} start={arg && decodeURIComponent(arg)} onChange={refreshCount} />

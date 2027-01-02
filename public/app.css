@@ -822,3 +822,32 @@ input[type="date"].control { appearance: none; min-width: 0; text-align: left; }
 .card > .cat:first-child, .card > .plain-btn:first-child { padding-top: 0; }
 /* on a short phone there's no room above the buttons: it comes from the top there too */
 @media (max-width: 760px) and (max-height: 720px) { body:has(.act-bar):not(.sheet-open) .toast { top: calc(env(safe-area-inset-top) + 8px); bottom: auto; animation-name: toast-down; } }
+
+/* what's coming up */
+.next-up { gap: 6px; } .next-up .t { flex: 1; min-width: 0; margin-left: 10px; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; } .next-up svg { flex: none; margin-left: 2px; } .next-up .num { white-space: nowrap; }
+.quiet-row.strong .amount .sub { font-weight: 400; }
+/* a long name, or large text: another line, never a date or a number cut off */
+:is(.quiet-row.strong, .coming .rows) .tx-main :is(.name, .name .t, .sub) { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+/* your balance ahead: a line of words, and the chart when you open it */
+.ahead-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 6px 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.ahead-head :is(.name, .sub) { white-space: normal; } .ahead-head > svg { flex: none; color: var(--muted); } .ahead-head > svg:last-child { transition: transform 200ms var(--ease); } .ahead-head.open > svg:last-child { transform: rotate(90deg); }
+.glimpse path { fill: none; stroke: var(--accent); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.key { display: inline-block; width: 14px; margin-right: 7px; border-top: 2.5px solid var(--accent); border-radius: 2px; vertical-align: 4px; } .key.dashed { border-top: 2px dotted var(--chart-muted); border-radius: 0; }
+.ahead-usual { fill: none; stroke-linejoin: round; } .ahead-line { stroke-width: 2.5; stroke-linejoin: miter; } .ahead-dot { fill: var(--chart-muted); stroke: var(--surface); stroke-width: 2; } .ahead-head + .pace { margin: 4px 0 10px; animation: appear 240ms; }
+/* free: your balance as one bar, and what's still to pay */
+.coming .status > .warn-ink { display: block; }
+.taken { display: block; width: 100%; margin: 2px 0 0; padding: 4px 0 8px; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; transition: opacity 260ms; } .taken:active { opacity: .5; transition-duration: 0s; }
+.taken-words { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; } .taken svg { flex: none; }
+.split { display: flex; gap: 2px; height: 10px; margin-bottom: 8px; } .split > * { flex: 1 1 0; min-width: 3px; border-radius: 3px; background: var(--accent); } .split > b { background: var(--chart-muted); opacity: .55; }
+.split > :first-child { border-top-left-radius: 5px; border-bottom-left-radius: 5px; } .split > :last-child { border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
+.taken + .quiet-row { margin-top: 6px; }
+@media (hover: hover) { .taken:hover { color: var(--text); } }
+/* a day, as on a calendar */
+.leaf { width: auto; min-width: 40px; height: auto; min-height: 42px; padding: 4px 2px; align-content: center; } .leaf small { font-size: 12px; line-height: 14px; font-weight: 500; } .leaf b { font-size: 17px; line-height: 19px; font-weight: 650; }
+.coming .rows > li + li:has(.leaf)::before { left: 52px; }
+.head-sum { color: var(--muted); font-size: 15px; }
+/* where the month may end: spent, how far it can go, and the likeliest */
+.reach { display: flex; flex-direction: column; gap: 10px; } .reach .meter em { position: absolute; top: 0; height: 100%; border-radius: 4px; background: var(--accent); opacity: .28; }
+/* an empty day field is blank on an iPhone */
+.date-input { position: relative; display: block; } .date-input > input { width: 100%; } .date-input > span { display: none; position: absolute; left: 15px; top: 0; bottom: 0; align-items: center; color: var(--faint); pointer-events: none; }
+.date-input.empty:not(:focus-within) > span { display: flex; } .date-input.empty:not(:focus-within) > input { color: transparent; }

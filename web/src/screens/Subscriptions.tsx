@@ -16,9 +16,15 @@ interface Sub {
   was?: number;     // the price before it last changed
   match?: string;   // the place it's tied to: its charges are the ones from there at about this price
 }
-interface SubsData { subscriptions: Sub[]; monthly: number }
-const EVERY: Record<Cadence, string> = { weekly: 'every week', monthly: 'every month', 'every 2 months': 'every 2 months', 'every 3 months': 'every 3 months', yearly: 'every year' };
+export interface SubsData { subscriptions: Sub[]; monthly: number }
+export const EVERY: Record<Cadence, string> = { weekly: 'every week', monthly: 'every month', 'every 2 months': 'every 2 months', 'every 3 months': 'every 3 months', yearly: 'every year' };
 const due = (s: Sub, today: string) => (s.next === today ? 'Due today' : s.next > today ? `Next on ${shortDate(s.next)}` : `Was due ${onDay(s.next, today)}`);
+
+/** Hide one that isn't a subscription, or show it again. */
+export async function hideSub(s: Pick<Sub, 'name'>, hidden: boolean, done: () => void) {
+  try { await api('subscriptions/hide', { body: { name: s.name, hidden } }); } catch (x) { toast(`Not saved. ${(x as Error).message}`); return; }
+  done(); if (hidden) toast(`${s.name} is hidden`, { name: 'Undo', run: () => hideSub(s, false, done) });
+}
 
 export function Subscriptions() {
   const { data, error, reload } = useApi<SubsData>('subscriptions');
@@ -26,10 +32,7 @@ export function Subscriptions() {
   if (!data) return <Blank title="Subscriptions" error={error} retry={reload} figure />;
   const active = data.subscriptions.filter(s => s.status !== 'stopped' && !s.hidden).sort((a, b) => b.monthlyCost - a.monthlyCost);
   const other = data.subscriptions.filter(s => s.status === 'stopped' || s.hidden);
-  const hide = async (s: Sub, hidden: boolean) => {
-    try { await api('subscriptions/hide', { body: { name: s.name, hidden } }); } catch (x) { toast(`Not saved. ${(x as Error).message}`); return; }
-    reload(); if (hidden) toast(`${s.name} is hidden`, { name: 'Undo', run: () => hide(s, false) });
-  };
+  const hide = (s: Sub, hidden: boolean) => hideSub(s, hidden, reload);
   const today = cairoToday(), key = (s: Sub) => s.id ?? `${s.name} ${s.cadence} ${s.amount}`; // one place can have several
 
   return (
@@ -180,7 +183,7 @@ function SubForm({ sub, from, onClose, onSaved, onHide, onChangeCharge }: { sub:
           {onChangeCharge && <button class="btn sm" onClick={onChangeCharge}>Change</button>}
         </div>
       ) : (
-        <p class="meta-line">Millim won't see its payments.{onChangeCharge && <> <button class="link sm" onClick={onChangeCharge}>Choose a charge</button></>}</p>
+        <p class="meta-line">A payment of this amount around its day counts as paid.{onChangeCharge && <> <button class="link sm" onClick={onChangeCharge}>Choose a charge</button></>}</p>
       )}
       <label class="field"><span>Name</span><input class="control" dir="auto" maxLength={80} value={name} placeholder="Gym, iCloud, Shahid…" onInput={e => setName((e.target as HTMLInputElement).value)} /></label>
       <label class="field"><span>Price</span><span class="amount-input"><input class="control num" inputMode="decimal" value={amount} onInput={e => setAmount((e.target as HTMLInputElement).value)} /><span class="unit">{cur()}</span></span></label>

@@ -39,7 +39,7 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
   const update = useUpdate(), newer = !!update && (update.going !== null || update.fresh.length > 0);
   const [theme, setThemeState] = useState(getTheme());
   const [hidden, setHidden] = useState(getPrivate());
-  const [open, setOpen] = useState<Open>(start === 'phone' ? { kind: 'phone' } : null); // #/settings/phone: from the QR code or "Finish setting up"
+  const [open, setOpen] = useState<Open>(start === 'phone' || start === 'salary' ? { kind: start } : null); // #/settings/phone: from the QR code or "Finish setting up"; /salary: from Coming up
   const s = settings.data, c = setup.data;
   const fresh = !settings.loading && !setup.loading; // a sheet starts from what the server has now, never from an older copy
   const changed = () => { settings.reload(); setup.reload(); sum.reload(); onChange(); refreshAll(); };

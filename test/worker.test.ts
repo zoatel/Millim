@@ -32,7 +32,7 @@ async function start(o: Parameters<typeof startServer>[0] & { cards?: boolean; a
   if (o.cards !== false) await post('config', CARDS);
   return { s, get, post, sms };
 }
-const SCREENS = ['summary', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'card', 'card/purchases', 'household/deposits', 'holdings/payments', 'entries', 'config', 'settings', 'close/inputs', 'report', 'copy', 'update'];
+const SCREENS = ['summary', 'coming', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'card', 'card/purchases', 'household/deposits', 'holdings/payments', 'entries', 'config', 'settings', 'close/inputs', 'report', 'copy', 'update'];
 const screens = async (s: Server) => { for (const p of SCREENS) { const r = await s.call('GET', p); assert.equal(r.status, 200, `${p}: ${JSON.stringify(r.j)}`); } };
 const quiet = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error; console.error = () => {}; try { return await f(); } finally { console.error = e; } };
 
@@ -109,6 +109,7 @@ test('a value of the wrong kind is refused or cleaned, and every screen still op
     places: { label: 'Cafe', names: ['Test Cafe'], add: 'Test Cafes', category: 'Food & Drinks', previousLabel: 'Cafe', patterns: ['*TEST*CAFE*'], exact: true, amount: 40 }, 'places/apart': { key: 'a|b' },
     groups: { id: 'x', name: 'Trip', spending: true, category: 'Shopping', entries: [{ date: `${TODAY}T08:30`, amount: 40 }] }, budgets: { category: 'Shopping', amount: 100 },
     subscriptions: { id: 'x', name: 'Gym', amount: 50, cadence: 'yearly', day: 31, month: 2, fx: true, match: 'Test Cafe' }, 'subscriptions/hide': { name: 'Gym', hidden: true },
+    coming: { name: 'Car insurance', amount: 400, date: '2026-07-09', paid: TODAY, not: TODAY },
     settings: { salary: 5000, oneOffThreshold: 9000 }, holdings: { symbol: 'TEST', market: 'EGX', shares: 5, avgCost: 10, price: 11, since: TODAY },
     'household/cash': { amount: 5, date: `${TODAY}T09:00`, note: 'n', items: [{ date: TODAY, merchant: 'Test' }], deposit: { date: TODAY, amount: 40 } },
     'card/plans': { merchant: 'Sofa', total: 6000, months: 6, monthly: 1000, first: '2026-08', purchase: { date: TODAY, amount: 6000 }, replaces: 'x', paidOff: TODAY, spread: true },
@@ -123,7 +124,7 @@ test('a value of the wrong kind is refused or cleaned, and every screen still op
       for (const b of tries) {
         const r = await s.call('POST', path, b), what = `${path} ${JSON.stringify(b).slice(0, 200)}`;
         assert.ok([200, 400, 404, 409].includes(r.status) && (r.status === 200 || (typeof r.j.error === 'string' && !/undefined|TypeError|SQL|not a function/.test(r.j.error))), `${r.status} ${what} → ${JSON.stringify(r.j)}`);
-        if (r.status === 200) for (const p of ['summary', 'places', 'people', 'card']) { const x = await s.call('GET', p); assert.equal(x.status, 200, `${p} after ${what}: ${JSON.stringify(x.j)}`); }
+        if (r.status === 200) for (const p of ['summary', 'coming', 'places', 'people', 'card']) { const x = await s.call('GET', p); assert.equal(x.status, 200, `${p} after ${what}: ${JSON.stringify(x.j)}`); }
       }
       await screens(s);
     }
@@ -245,7 +246,9 @@ test('the Sunday summary compares with a usual week, and says nothing about days
     await x.post('close/commit', await plan(x.get, { '2026-06': JUNE }));   // 150 in the month: 34 a week
     if (startedAt) x.s.sql("UPDATE kv SET value = json_set(value, '$.startedAt', ?) WHERE key = 'state'", startedAt);
     await x.post('review', { date: '2026-06-20', amount: 50, category: 'Shopping' });
-    await x.sms(debit('300.00', 'TEST CAFE', '750.00')); return x.get('weekly');
+    await x.sms(debit('300.00', 'TEST CAFE', '750.00'));
+    const c = await x.get('coming'), s = await x.get('summary'); assert.equal(c.month?.spent, s.missing ? undefined : s.spent); if (c.month) assert.ok(c.month.about > s.spent);   // the two screens agree
+    return x.get('weekly');
   };
   const w = await summary('2026-06-01T00:00'); assert.equal(w.title, 'This week: 300 EGP · 266 more than a usual week'); assert.match(w.body, /^Most on: Uncategorized 300\nJuly: 300 spent · \d+ more than usual\n1 to review in Millim$/); assert.equal(w.message, `${w.title}\n${w.body}`);
   const gap = await summary(); assert.equal(gap.title, 'This week: 300 EGP'); assert.match(gap.body, /\nJuly: 300 spent\n/);
@@ -565,7 +568,7 @@ test('a copy from anywhere adds no way in, and a damaged one is refused whole', 
 test('every key the Worker saves is either in a copy or known to be private', () => {
   const code = readFileSync(join(import.meta.dirname, '../worker/index.ts'), 'utf8');
   const keys = new Set([...code.matchAll(/(?:put|getKv)(?:<[^>]*(?:<[^>]*>)?[^>]*>)?\(env, ['`]([\w:-]+)/g), ...code.matchAll(/VALUES \('([\w:]+)'/g), ...code.matchAll(/SELECT '([\w:]+)'/g)].map(m => m[1]));
-  const inCopy = ['state', 'config', 'holdings', 'budgets', 'subscriptions'], neverSaved = ['outdated', 'damaged'];
+  const inCopy = ['state', 'config', 'holdings', 'budgets', 'subscriptions', 'planned'], neverSaved = ['outdated', 'damaged'];
   assert.ok(keys.size >= 8, [...keys].join()); for (const k of keys) assert.ok(inCopy.includes(k) || neverSaved.includes(k) || isPrivateKey(k), `"${k}": put it in PRIVATE_KEYS or PRIVATE_PREFIXES (src/backup.ts) if it signs something in, or in this list`);
 });
 

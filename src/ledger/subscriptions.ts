@@ -16,6 +16,9 @@ export interface Subscription {
   fee: number;              // FX fee the bank adds on top (foreign companies)
   monthlyCost: number;      // price + fee, per month
   was?: number;             // the price before it last changed
+  account: string;          // what it was last paid with
+  shared: boolean;          // for someone else, who pays it back (Household)
+  charged: string[];        // the days of its last charges
 }
 
 /** How often: the days between two charges, the months a charge pays for, and how many it takes to be sure. */
@@ -126,14 +129,16 @@ export function detectSubscriptions(entries: Entry[], now: string): Subscription
         name, amount, cadence, dayOfMonth: day, charges: list.length, last: last.date.slice(0, 10), next, status,
         hidden: list.every(e => e.source === 'inferred'),
         fee, ...(changed > 0 ? { was: list[changed - 1].amount } : {}),
-        monthlyCost: r2((amount + fee) / EVERY[cadence].months),
+        monthlyCost: r2((amount + fee) / EVERY[cadence].months), account: last.account, ...use(list),
       });
     }
   }
   return out.sort((a, b) => b.monthlyCost - a.monthlyCost);
 }
 
-export interface Tracked { name: string; charges: number; amount: number; last: string; dayOfMonth: number; next: string; status: Subscription['status']; fee: boolean }
+export interface Tracked { name: string; charges: number; amount: number; last: string; dayOfMonth: number; next: string; status: Subscription['status']; fee: boolean; account: string; shared: boolean; charged: string[] }
+/** Is it yours, and when was it charged? Thirty times is half a year of weeks. */
+const use = (list: Entry[]) => ({ shared: list.at(-1)!.category === 'Household', charged: list.slice(-30).map(e => e.date.slice(0, 10)) });
 
 /**
  * A subscription you tied to a transaction: its charges are the ones from the same place at about the same price (±25%, so
@@ -151,5 +156,5 @@ export function trackCharges(entries: Entry[], match: string, price: number, cad
   const day = billingDay(list), next = nextCharge(last.date, day, cadence);
   const fee = entries.some(e => e.source === 'fee' && e.date.slice(0, 10) === last.date.slice(0, 10)
     && [last.merchant, last.baseName].some(n => n && fxNoteName(e.note) === n));
-  return { name: last.merchant, charges: list.length, amount: last.amount, last: last.date.slice(0, 10), dayOfMonth: day, next, status: statusOn(next, now), fee };
+  return { name: last.merchant, charges: list.length, amount: last.amount, last: last.date.slice(0, 10), dayOfMonth: day, next, status: statusOn(next, now), fee, account: last.account, ...use(list) };
 }

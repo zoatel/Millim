@@ -37,7 +37,7 @@ try {
   r = await call('POST', 'setup', { password: 'wrong' }); ok('a wrong password is refused', r.status === 403 && !r.j.token, r);
   r = await call('POST', 'setup', { password: PASSWORD }); token = r.j.token ?? ''; ok('the password gives a token', /^[0-9a-f]{64}$/.test(token), r);
   r = await call('GET', 'summary', undefined, token.replace(/.$/, c => (c === '0' ? '1' : '0'))); ok('a nearly right token is refused', r.status === 401, r);
-  for (const p of ['config', 'settings', 'summary', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'entries', 'household/deposits', 'close/inputs']) { r = await call('GET', p); ok(`empty: ${p}`, r.status === 200, r); }
+  for (const p of ['config', 'settings', 'summary', 'coming', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'entries', 'household/deposits', 'close/inputs']) { r = await call('GET', p); ok(`empty: ${p}`, r.status === 200, r); }
   r = await call('POST', 'prices/refresh', {}); ok('empty: prices', r.status === 200, r);
   r = await call('POST', 'sms', { text: debitSms('40.00', '1111', 'TEST CAFE', day, '960.00'), receivedAt: `${day}T00:01:00` }); ok('a message before setup is kept, and says the card is missing', r.j.ok && /1111/.test(r.j.title ?? ''), r.j);
   r = await call('GET', 'settings'); ok('settings lists the missing card', r.j.unknownCards?.[0]?.last4 === '1111', r.j.unknownCards);
@@ -105,7 +105,12 @@ try {
   const send = async (c: any, counts?: any, lastMessage?: string) => { const id = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, '0')).join('');
     for (const part of PARTS) for (const [n, rows] of pieces(c[part], 2000).entries()) await call('POST', 'restore', { id, part, n, rows });
     return call('POST', 'restore/commit', { id, counts: counts ?? { sms: c.sms.length, entries: c.entries.length, kv: c.kv.length }, lastMessage }); };
-  const screens = async () => JSON.stringify(await Promise.all(['summary', 'history', 'places', 'config', 'budgets', 'card', 'entries'].map(async p => (await call('GET', p)).j)), (k, v) => (k === 'updatedAt' ? undefined : v));
+  r = await call('POST', 'coming', { name: 'Car insurance', amount: 1200, date: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10) }); const due = (await call('GET', 'coming')).j;
+  ok('something you know is coming is in the list', r.status === 200 && [...due.before, ...due.after].some((i: { name: string }) => i.name === 'Car insurance'), due);
+  const today = new Date().toISOString().slice(0, 10); await call('POST', 'subscriptions', { name: 'Rent', amount: 900, cadence: 'monthly', day: +today.slice(8), from: today });
+  const rent = async () => { const c = (await call('GET', 'coming')).j; return [...c.before, ...c.after].find((i: { name: string }) => i.name === 'Rent'); }, open = await rent(); r = await call('POST', 'coming', { id: open?.id, due: open?.date, paid: today });
+  ok('rent said to be paid moves to next month', r.status === 200 && open?.date === today && (await rent())?.date > today, open);
+  const screens = async () => JSON.stringify(await Promise.all(['summary', 'coming', 'history', 'places', 'config', 'budgets', 'card', 'entries'].map(async p => (await call('GET', p)).j)), (k, v) => (k === 'updatedAt' ? undefined : v));
   const file = await readCopyNow(), { copy, info } = readCopy(file.text), then = await screens(), theLink = (await call('GET', 'phone')).j.link;
   ok('a copy holds every message and no way to sign in', copy.sms.length === file.info.counts.sms && copy.sms.length > 5 && !/"(auth|phone|pair:|cache:)/.test(file.text) && !file.text.includes(theLink.split('/').at(-1)), file.info);
   await call('POST', 'budgets', { category: 'total', amount: 123 }); await call('DELETE', 'places?label=Bakery'); const later = new Date(Date.now() + 864e5).toISOString().slice(0, 10);

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ChevronRight, CreditCard, HandCoins, Landmark, TrendingUp, X } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
-import { api, loaded, type Entry, type People, type PlaceList, type Summary } from '../api.ts';
+import { api, loaded, type ComingData, type Entry, type People, type PlaceList, type Summary } from '../api.ts';
 import { toMeet } from '../meet.tsx';
 import { boughtBy } from '../../../src/assets/holdings.ts';
 import { cap, config, hasCard, owedBy } from '../../../src/config.ts';
@@ -14,6 +14,7 @@ import { Pace } from '../pace.tsx';
 import { isAsked, refresh, sayWithUndo } from '../change.ts';
 import { EditEntry } from '../payment.tsx';
 import { feesOf } from './Activity.tsx';
+import { nextOne } from './Coming.tsx';
 import { EditGroup } from './Groups.tsx';
 
 /** Ahead or behind, today or on an earlier day of the month. */
@@ -28,7 +29,7 @@ function status(s: Summary, day: number | null) {
 }
 
 export function Overview({ go }: { go: (path: string) => void }) {
-  const { data: s, error, reload } = useApi<Summary>('summary');
+  const { data: s, error, reload } = useApi<Summary>('summary'), coming = useApi<ComingData>('coming').data;
   const [open, setOpen] = useState<'owed' | 'counted' | { group: string } | null>(null);
   const [day, setDay] = useState<number | null>(null); // the day under your finger on the chart
   const [editing, setEditing] = useState<{ entry: Entry; fee: number } | null>(null);
@@ -50,7 +51,7 @@ export function Overview({ go }: { go: (path: string) => void }) {
     };
     if (!show(loaded(path)) && !show(await api<{ entries: Entry[] }>(path).catch(() => null))) go('/activity');
   };
-  const owes = h.enabled || h.dueNow + h.later > 0 || !!h.cash?.length;
+  const next = nextOne(coming, today), owes = h.enabled || h.dueNow + h.later > 0 || !!h.cash?.length;
 
   return (
     <div class="screen">
@@ -80,6 +81,7 @@ export function Overview({ go }: { go: (path: string) => void }) {
             {owes && <MoneyRow icon={<HandCoins size={18} strokeWidth={1.8} />} hue={28} name={cap(owedBy())} sub={h.dueNow > 0 ? `${whole(h.dueNow)} of it now` : h.later > 0 ? 'Nothing due now' : 'All paid back'} value={money(h.dueNow + h.later)} onClick={() => setOpen('owed')} />}
           </ul>
           <p class="sum-row"><span>Net worth</span><span class="num">{s.netWorth < 0 ? MINUS : ''}{money(s.netWorth)}</span></p>
+          <button class="quiet-row next-up" onClick={() => go('/coming')}><span>Coming up</span><span class="t">{next && <bdi>{next.name}</bdi>}</span>{next && <span class="num">{next.words}</span>}<ChevronRight size={16} aria-hidden="true" /></button>
         </section>
       </div>
 
