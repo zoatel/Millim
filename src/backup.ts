@@ -36,11 +36,13 @@ const day = (x: unknown) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}/.test(x
 export const isTimeZone = (x: unknown) => { try { return text(x) && !!new Intl.DateTimeFormat('en', { timeZone: x as string }); } catch { return false; } };
 // an account's id becomes a key in many places, and a plan is walked month by month
 const id = (x: unknown) => typeof x === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/i.test(x), length = (x: unknown) => x == null || (typeof x === 'number' && x >= 0 && x <= 600);
+/** A day of the month, or 0 for none. */
+export const isMonthDay = (x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 31;
 const names: Shape = x => text(x) || fits(x, [text]), owed: Shape = [{ date: day, merchant: text, left: amount }];
 const STATE: Shape = {
   coverage: { '*': day }, anchors: [{ account: text, at: day, value: amount }], creditPlans: [{ merchant: text, total: amount, monthly: amount, months: length, billed: length, remaining: amount, 'first?': month }],
   carry: { open: owed, plans: [{ merchant: text, monthly: amount, months: length, billed: length, remaining: amount }], 'prepaid?': owed, 'cash?': { '*': [{ date: day, merchant: text, paid: amount }] } },
-  'lastStatement?': { month, amount, minimumDue: amount, due: day, at: day }, 'incomplete?': [month], 'closing?': { '*': { value: amount, at: day } }, 'startedAt?': day, 'policy?': { 'salary?': amount, 'salaryParts?': [amount], 'oneOffThreshold?': amount },
+  'lastStatement?': { month, amount, minimumDue: amount, due: day, at: day }, 'incomplete?': [month], 'closing?': { '*': { value: amount, at: day } }, 'startedAt?': day, 'policy?': { 'salary?': amount, 'salaryParts?': [amount], 'salaryDays?': [x => isMonthDay(x)], 'oneOffThreshold?': amount },
   rules: {
     people: [{ label: text, as: text, match: names, 'tags?': [text], 'category?': text }],
     overrides: [{ date: day, amount, 'time?': text, 'label?': text, 'category?': text, 'type?': x => ['expense', 'income', 'transfer'].includes(x), 'oneOff?': yes }],

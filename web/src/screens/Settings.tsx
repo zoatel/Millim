@@ -15,14 +15,14 @@ import { canAddHome, startAddHome } from '../device.ts';
 import { allTyped, AmountBox, cardLacks, ConnectPhone, closesOn, DaySelect, DigitChips, NumField, ordinal } from '../setupParts.tsx';
 import { cycleFrom } from '../accounts.ts';
 import { getPrivate, getTheme, setPrivate, setTheme, type Theme } from '../prefs.ts';
-import { choiceId, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
+import { choiceId, eachDay, partsOf, SalaryDays, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
 import { storeFrom, type CloseInputs } from '../statementFiles.tsx';
 import { MARKETS, SHOP_SOURCE } from '../../../src/assets/quotes.ts';
 import { payChoices, payOf, type PayFrom } from '../../../src/ledger/salary.ts';
 import { idOf, inUse, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
 
 interface SettingsData {
-  policy: { salary: number; salaryParts?: number[]; oneOffThreshold: number }; salaryFrom?: PayFrom | null; defaults: { salary: number; oneOffThreshold: number };
+  policy: { salary: number; salaryParts?: number[]; salaryDays?: number[]; oneOffThreshold: number }; salaryFrom?: PayFrom | null; defaults: { salary: number; oneOffThreshold: number };
   unknownCards?: { last4: string; count: number }[]; lastSms: string | null; lastCopy?: string | null; coverage: Record<string, string>; pricesAt: string | null;
   anchors: Record<'current' | 'credit', { at: string; value: number } | null>;
 }
@@ -39,7 +39,7 @@ export function Settings({ onChange, start }: { onChange: () => void; start?: st
   const update = useUpdate(), newer = !!update && (update.going !== null || update.fresh.length > 0);
   const [theme, setThemeState] = useState(getTheme());
   const [hidden, setHidden] = useState(getPrivate());
-  const [open, setOpen] = useState<Open>(start === 'phone' || start === 'salary' ? { kind: start } : null); // #/settings/phone: from the QR code or "Finish setting up"; /salary: from Coming up
+  const [open, setOpen] = useState<Open>(start === 'phone' ? { kind: start } : null); // #/settings/phone: from the QR code or "Finish setting up"
   const s = settings.data, c = setup.data;
   const fresh = !settings.loading && !setup.loading; // a sheet starts from what the server has now, never from an older copy
   const changed = () => { settings.reload(); setup.reload(); sum.reload(); onChange(); refreshAll(); };
@@ -190,13 +190,22 @@ function SalarySheet({ s, onClose, onSaved }: { s: SettingsData; onClose: () => 
   const inputs = useApi<CloseInputs>('close/inputs'), choices = useMemo(() => (inputs.data ? payChoices(storeFrom(inputs.data.statements).debit) : []), [inputs.data]);
   const now = choices.find(c => payOf(c) === s.policy.salary && (c.from?.name ?? '') === (s.salaryFrom?.name ?? ''));
   const [picked, setPicked] = useState<SalaryPick | null>(null), v = picked ?? (now ? { which: choiceId(now) } : { which: 'other', amount: s.policy.salary });
-  const { busy, err, run } = useSave(onSaved), body = salaryBody(v, choices);
+  // the day is saved by itself when only it was changed: who pays you, and how much, stays as it was
+  const [days, setDays] = useState(s.policy.salaryDays ?? []), parts = picked ? partsOf(picked, choices) : s.policy.salaryParts ?? (s.policy.salary > 0 ? [s.policy.salary] : []);
+  const moved = eachDay(parts, days).some((d, i) => d !== (s.policy.salaryDays?.[i] ?? 0));
+  const { busy, err, run } = useSave(onSaved), body = picked ? salaryBody({ ...picked, days }, choices) : moved ? { salaryDays: eachDay(parts, days) } : undefined;
   return (
-    <Sheet title="Monthly salary" onClose={onClose} footer={footer(onClose, busy, !!picked && !!body && !Number.isNaN(body.salary), () => run(() => api('settings', { body })))}>
-      {inputs.loading && !inputs.data ? <Skeleton h={160} /> : <SalaryField choices={choices} value={v} onChange={setPicked} />}
+    <Sheet title="Monthly salary" onClose={onClose} footer={footer(onClose, busy, !!body && !('salary' in body && Number.isNaN(body.salary)), () => run(() => api('settings', { body })))}>
+      {inputs.loading && !inputs.data ? <Skeleton h={160} /> : <><SalaryField choices={choices} value={v} onChange={setPicked} /><SalaryDays parts={parts} value={days} onChange={setDays} /></>}
       {err && <p class="error-line" role="alert">{err}</p>}
     </Sheet>
   );
+}
+
+/** The same sheet on another screen: Coming up opens it in place, to set the day. */
+export function SetSalary({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const { data: s, error, loading, reload } = useApi<SettingsData>('settings');
+  return error ? <Sheet title="Monthly salary" onClose={onClose}><ErrorLine error={error} retry={reload} /></Sheet> : s && !loading ? <SalarySheet s={s} onClose={onClose} onSaved={onSaved} /> : null;
 }
 
 /** A balance read in the bank's app pins Millim's running balance; the difference becomes a charge or deposit the bank didn't text about. */

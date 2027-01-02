@@ -1,6 +1,15 @@
 {
   "changes": [
     {
+      "version": 12,
+      "date": "2027-01-02",
+      "what": [
+        "Know the day your salary comes? Set it, and Coming up counts to that day instead of working it out. Tap your salary there, or Settings, Monthly salary",
+        "It can be any day, or the last day of the month. If you're paid in parts, each part can have its own",
+        "New to Millim? With the day and the amount, Coming up counts to your salary from the start"
+      ]
+    },
+    {
       "version": 11,
       "date": "2027-01-02",
       "what": [

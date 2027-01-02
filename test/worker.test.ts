@@ -546,7 +546,7 @@ test('a copy from anywhere adds no way in, and a damaged one is refused whole', 
   await send(b.s, evil); assert.equal((await commit(b.s, evil)).status, 200); assert.equal(stored(b.s), stored(a.s));
   assert.ok(!b.s.sql('SELECT key, value FROM kv').some(r => ['phone', 'deployHook', 'pair:x'].includes(r.key) || r.value === '-5' || (r.key === 'auth' && JSON.parse(r.value).tokens.length)));
   // values of the right kind that would stop every screen: an id that isn't a name, a plan of a billion months
-  for (const change of [(v: any) => { v.config.accounts[0].id = '__proto__'; }, (v: any) => { v.state.creditPlans = [{ merchant: 'Sofa', total: 100, monthly: 1, months: 1e9, billed: 0, remaining: 100, first: '2026-07' }]; }]) {
+  for (const change of [(v: any) => { v.config.accounts[0].id = '__proto__'; }, (v: any) => { v.state.creditPlans = [{ merchant: 'Sofa', total: 100, monthly: 1, months: 1e9, billed: 0, remaining: 100, first: '2026-07' }]; }, (v: any) => { v.state.policy = { salary: 9000, salaryDays: [99] }; }]) {
     const v = Object.fromEntries(copy.kv.map(([k, x]) => [k, JSON.parse(x)])); change(v); const k = { ...copy, kv: Object.entries(v).map(([n, x]) => [n, JSON.stringify(x)]) as Copy['kv'] };
     await send(b.s, k); assert.equal((await commit(b.s, k)).status, 400); assert.equal(stored(b.s), stored(a.s));
   }

@@ -68,6 +68,18 @@ test('a silent salary in two parts is recognised part by part, or both at once',
   assert.deepEqual(found([pay('2026-05-04T10:00', 5000), pay('2026-05-27T10:00', 16990)], []), [['Salary', 12000]]);
 });
 
+test('the day of each part: kept with a new amount, gone with other parts or no salary', async () => {
+  setClock('2026-07-05T10:00:00Z');
+  const s = await startServer(), set = async (b: unknown) => (await s.call('POST', 'settings', b)).status, days = async () => (await s.call('GET', 'settings')).j.policy.salaryDays;
+  assert.equal(await set({ salary: 9000, salaryDays: [25] }), 200); assert.deepEqual(await days(), [25]);
+  await set({ oneOffThreshold: 8000 }); await set({ salary: 9500 }); assert.deepEqual(await days(), [25]);                 // a raise
+  await set({ salary: 9500, salaryParts: [6000, 3500] }); assert.equal(await days(), undefined);                           // which part was it?
+  await set({ salaryDays: [0, 10] }); assert.deepEqual(await days(), [0, 10]); await set({ salaryDays: [25] }); assert.deepEqual(await days(), [25, 0]);
+  for (const bad of [[32], [-1], [2.5], ['5'], 25, Array(7).fill(1), [null]]) assert.equal(await set({ salaryDays: bad }), 400, JSON.stringify(bad));
+  assert.deepEqual(await days(), [25, 0]);
+  await set({ salaryDays: [] }); assert.equal(await days(), undefined);
+  await set({ salary: 9000, salaryDays: [25] }); await set({ salary: 0 }); assert.equal(await days(), undefined);
+});
 test('the answer is saved whole: parts, their sum, and who pays', async () => {
   setClock('2026-07-05T10:00:00Z');
   const s = await startServer(), set = (b: unknown) => s.call('POST', 'settings', b), now = async () => (await s.call('GET', 'settings')).j;

@@ -3,9 +3,9 @@
  * that, what's free until then, and what this month will probably come to.
  *
  * "Free" is the careful number: everything known is taken off it, also the bill after the salary for what's on the card
- * already. What others owe you isn't in it, and everyday shopping isn't either. The salary's day is worked out from the days it
- * came before, so it's always "about". It moves only when money is spent or comes in, or when something is added: never because
- * a statement closed, a bill was paid, or a charge that was expected came.
+ * already. What others owe you isn't in it, and everyday shopping isn't either. The salary's day is the one you set; without one
+ * it's worked out from the days it came before, and then it's always "about". "Free" moves only when money is spent or comes in,
+ * or when something is added: never because a statement closed, a bill was paid, or a charge that was expected came.
  */
 import type { Entry } from './build.ts';
 import { nextCharge, type Cadence } from './subscriptions.ts';
@@ -23,14 +23,23 @@ const plusMonths = (day: string, n: number) => { const end = lastDay(new Date(Da
 // ---------- when the salary comes ----------
 export interface Pay { date: string; amount: number }
 export const paysIn = (entries: Entry[]): Pay[] => entries.filter(e => e.type === 'income' && e.category === 'Salary' && e.amount > 0).map(e => ({ date: e.date.slice(0, 10), amount: e.amount }));
-/** `late`: that day has passed, so it can come any day now. */
-export interface Payday { day: string; amount: number; late: boolean }
+/** `late`: that day has passed, so it can come any day now. `on`: the day of the month you set, so this one isn't a guess. */
+export interface Payday { day: string; amount: number; late: boolean; on?: number }
+/** What you said about your salary. `salaryDays`: the day each part comes, 31 for the last day of the month and 0 when it isn't set. */
+export interface PaySet { salary?: number; salaryParts?: number[]; salaryDays?: number[] }
 
-const HALF_YEAR = 200, SAME_PAY = 12, GIVEN_UP = 15;
-function nextPay(pays: Pay[], today: string): Payday | null {
+const HALF_YEAR = 200, SAME_PAY = 12, GIVEN_UP = 15, AHEAD_OF = 10;
+function nextPay(pays: Pay[], today: string, on = 0, amount = 0): Payday | null {
   const list: Pay[] = [];
   for (const p of pays) { const last = list.at(-1); if (last && daysTo(last.date, p.date) <= SAME_PAY) last.amount = r2(last.amount + p.amount); else list.push({ ...p }); }
-  const last = list.at(-1); if (!last) return null;
+  const last = list.at(-1);
+  if (on) {
+    // The first of its days the last salary wasn't for: one that came up to ten days early was that day's (before a holiday).
+    // It's waited for as long as any other, and then the next one counts: with a day of your own there's always a next one.
+    const m = { cadence: 'monthly' as const, day: on }, due = last && dueFrom(plusDays(last.date, AHEAD_OF + 1), m), day = due && daysTo(due, today) <= GIVEN_UP ? due : dueFrom(today, m);
+    return last || amount > 0 ? { day, amount: last?.amount ?? amount, late: day < today, on } : null;
+  }
+  if (!last) return null;
   // Each of the last six, moved by whole months to where the next one should be: the middle one is the likeliest day. So a
   // salary that comes between the 24th and the 3rd is never expected in the middle of the month.
   const about = num(last.date) + 30.44;
@@ -39,11 +48,17 @@ function nextPay(pays: Pay[], today: string): Payday | null {
   return over > GIVEN_UP ? null : { day, amount: last.amount, late: over > 0 };
 }
 const recentPays = (pays: Pay[], today: string) => pays.filter(p => daysTo(p.date, today) >= 0 && daysTo(p.date, today) <= HALF_YEAR).sort((a, b) => a.date.localeCompare(b.date));
-/** The next salary, from the days it came on. Paid in parts, each part has a day of its own; parts within a few days of each other are one. */
-export function paydays(pays: Pay[], today: string, parts: number[] = []): Payday[] {
+/**
+ * The next salary: on the day you set, or worked out from the days it came on. Paid in parts, each part has a day of its own;
+ * parts within a few days of each other are one, unless you set their days.
+ */
+export function paydays(pays: Pay[], today: string, { salary, salaryParts: parts = [], salaryDays: days = [] }: PaySet = {}): Payday[] {
   const recent = recentPays(pays, today), partOf = (p: Pay) => parts.map((x, i) => ({ i, d: Math.abs(x - p.amount) })).sort((a, b) => a.d - b.d)[0].i;
   const each = parts.length > 1 ? parts.map((_, i) => recent.filter(p => partOf(p) === i)) : [recent], out: Payday[] = [];
-  for (const x of each.map(l => nextPay(l, today)).filter(x => !!x).sort((a, b) => a.day.localeCompare(b.day))) { const last = out.at(-1); if (last && daysTo(last.day, x.day) <= 5) last.amount = r2(last.amount + x.amount); else out.push(x); }
+  for (const x of each.map((l, i) => nextPay(l, today, days[i], parts.length > 1 ? parts[i] : salary)).filter(x => !!x).sort((a, b) => a.day.localeCompare(b.day))) {
+    const last = out.at(-1);
+    if (last && (last.on || x.on ? last.day === x.day : daysTo(last.day, x.day) <= 5)) { last.amount = r2(last.amount + x.amount); if (!x.on) delete last.on; } else out.push(x);
+  }
   return out;
 }
 /** The last times it came, the newest first: what the next day is worked out from. */
@@ -121,9 +136,9 @@ export interface Known {
   repeating: Repeating[];
   planned: Settled[];                                                                       // once, and the times of what repeats (only to show what's paid)
 }
-/** `until`: your next salary, or the end of the month when nobody knows when that is. */
+/** `until`: your next salary (`set`: on the day you set), or the end of the month when nobody knows when that is. */
 export interface Ahead {
-  until: { day: string; salary: boolean; late?: true };
+  until: { day: string; salary: boolean; late?: true; set?: true };
   free: { left: number; balance: number; bill: number; next: number; before: number } | null;
   unknown?: 'account' | 'card';                                                             // why there's no number
   before: Item[]; after: Item[]; paid: Settled[];
@@ -155,7 +170,7 @@ function lineAhead({ today, balance, card, pays, repeating, planned }: Known, to
   if (card) move(card.next.due, 'Card bill', -card.next.amount);
   for (const s of repeating) for (const i of timesOf(s, to)) if (card && s.account === idOf('credit')) move(dueOn(statementOf(i.date > today ? i.date : today)), 'Card bill', -i.amount); else move(i.date, i.name, -i.amount);
   for (const p of planned) if (!p.done && !p.repeats) move(p.date, p.name, -p.amount);
-  for (const p of pays) for (let k = 0, day = comes(p, today); day <= to && k < 12; day = plusMonths(p.day, ++k)) move(day, 'Salary', p.amount);
+  for (const p of pays) for (let k = 0, due = p.day, day = comes(p, today); day <= to && k < 12; day = due = p.on ? dueFrom(plusDays(due, 1), { cadence: 'monthly', day: p.on }) : plusMonths(p.day, k)) { move(day, 'Salary', p.amount); k++; }
   let now = balance;
   return { from: today, to, start: balance, steps: [...moves].sort((a, b) => a[0].localeCompare(b[0])).map(([day, m]) => { const amount = r2([...m.values()].reduce((t, x) => t + x, 0)); return { day, names: [...m].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).map(x => x[0]), amount, balance: now = r2(now + amount) }; }) };
 }
@@ -165,7 +180,7 @@ const monthAhead = (today: string) => { const end = lastDay(today.slice(0, 7)); 
 
 export function ahead(known: Known): Ahead {
   const { today, balance, card, pays, repeating, planned } = known, pay = pays[0];
-  const until: Ahead['until'] = pay ? { day: pay.day, salary: true, ...(pay.late ? { late: true as const } : {}) } : { day: monthAhead(today), salary: false };
+  const until: Ahead['until'] = pay ? { day: pay.day, salary: true, ...(pay.late ? { late: true as const } : {}), ...(pay.on ? { set: true as const } : {}) } : { day: monthAhead(today), salary: false };
   const line = pay ? comes(pay, today) : until.day, bill = card?.bill, next = card?.next, byDate = (a: Item, b: Item) => a.date.localeCompare(b.date) || b.amount - a.amount;
   // two weeks past the salary, and the next bill. What you added yourself shows however far it is
   const end = [plusDays(line, 14), next?.due ?? ''].sort()[1];
@@ -177,7 +192,7 @@ export function ahead(known: Known): Ahead {
   ].sort(byDate);
   const before = items.filter(i => i.date <= line), after = items.filter(i => i.date > line), sum = (l: Item[]) => r2(l.reduce((t, i) => t + i.amount, 0));
   const bills = { bill: bill?.amount ?? 0, next: next?.amount ?? 0, before: sum(before.filter(i => i.kind !== 'bill' && i.kind !== 'next')) };
-  const [salary, ...parts] = pays.map(p => ({ kind: 'salary' as const, name: 'Salary', amount: p.amount, date: p.day, about: true as const }));
+  const [salary, ...parts] = pays.map(p => ({ kind: 'salary' as const, name: 'Salary', amount: p.amount, date: p.day, ...(p.on ? {} : { about: true as const }) }));
   return {
     until, before,
     after: salary ? [salary, ...[...after, ...parts.filter(p => p.date <= end)].sort(byDate)] : after,

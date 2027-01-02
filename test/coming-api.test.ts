@@ -37,6 +37,23 @@ test('free until the salary, with the card and what you added taken off', async 
   assert.equal((await get()).before[1].date, '2026-07-20');
 });
 
+test('the day you set for your salary is the one counted to, until you take it off', async () => {
+  const { s, get, post, sms } = await start(false), until = async () => (await get()).until;
+  await sms(debit('100.00', 'TEST CAFE', '10000.00')); await post('settings', { salary: 9000 });
+  assert.deepEqual(await until(), { day: '2026-07-25', salary: true });
+  await post('settings', { salaryDays: [28] }); assert.deepEqual(await until(), { day: '2026-07-28', salary: true, set: true });
+  await post('settings', { salaryDays: [31] }); assert.equal((await until()).day, '2026-07-31');
+  assert.equal((await s.call('POST', 'settings', { salaryDays: [32] })).status, 400); assert.equal((await until()).day, '2026-07-31');
+  await post('settings', { salaryDays: [0] }); assert.deepEqual(await until(), { day: '2026-07-25', salary: true });
+});
+test('someone new has no salary from before: the day and the amount they type are enough', async () => {
+  setClock(`${TODAY}T10:00:00Z`); const s = await startServer(), post = (p: string, b: unknown) => s.call('POST', p, b);
+  await post('config', { accounts: [{ id: 'current', numbers: ['1111'] }] }); await post('anchor', { account: 'current', value: 7400 });
+  assert.equal((await s.call('GET', 'coming')).j.until.salary, false);
+  await post('settings', { salary: 9000, salaryDays: [28] }); const { j } = await s.call('GET', 'coming');
+  assert.deepEqual([j.until, j.came], [{ day: '2026-07-28', salary: true, set: true }, []]); assert.deepEqual(j.after, [{ kind: 'salary', name: 'Salary', amount: 9000, date: '2026-07-28' }]);
+});
+
 test('a payment of the same amount ticks it off; "not this payment" brings it back; and it can be marked by hand', async () => {
   const { s, get, post, sms } = await start(false);
   await sms(debit('100.00', 'TEST CAFE', '10000.00'));

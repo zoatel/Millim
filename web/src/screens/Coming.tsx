@@ -10,11 +10,12 @@ import { daysTo, monthLastDay, type Line } from '../../../src/ledger/coming.ts';
 import { dueOn, statementOf } from '../../../src/ledger/installments.ts';
 import { hasCard, idOf, owedBy } from '../../../src/config.ts';
 import { accountShort, cairoToday, cur, MINUS, MON, money, onDay, shortDate, whole } from '../format.ts';
-import { Blank, Empty, EmptyLine, Figure, Fold, Rows, Seg, Sheet, useApi } from '../ui.tsx';
+import { Blank, Empty, EmptyLine, Figure, Fold, Rows, Seg, Sheet, toast, useApi } from '../ui.tsx';
+import { SetSalary } from './Settings.tsx';
 import { EditSub, EVERY, hideSub, type SubsData } from './Subscriptions.tsx';
 
 type Planned = ComingData['paid'][number];
-type Open = 'free' | 'month' | 'add' | 'salary' | { item: ComingItem } | { sub: ComingItem } | { paid: Planned };
+type Open = 'free' | 'month' | 'add' | 'salary' | 'setSalary' | { item: ComingItem } | { sub: ComingItem } | { paid: Planned };
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const inDays = (n: number) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n < 0 ? `${-n} days ago` : n <= 60 ? `in ${n} days` : `in ${Math.round(n / 30.44)} months`);
@@ -32,13 +33,13 @@ const roughly = (n: number) => { const step = Math.abs(n) >= 1000 ? 100 : 10; re
 const total = (l: ComingItem[]) => l.reduce((t, i) => t + i.amount, 0);
 
 /** The line under the number: when, or what to look out for. */
-function freeWords(d: ComingData, today: string): { words: string; tone?: 'bad' | 'warn'; more?: string } {
-  const { until, free, month } = d, days = daysTo(today, until.day), when = until.late ? 'Your salary can come any day now' : until.salary ? `About ${shortDate(until.day)}, ${inDays(days)}` : "Your salary's day isn't known yet";
+function freeWords(d: ComingData, today: string): { words: string; tone?: 'bad' | 'warn'; more?: string; ask?: true } {
+  const { until, free, month } = d, days = daysTo(today, until.day), when = until.late ? 'Your salary can come any day now' : until.salary ? `${until.set ? '' : 'About '}${shortDate(until.day)}, ${inDays(days)}` : "Your salary's day isn't known yet";
   if (!free) return { words: d.unknown === 'card' ? "Your credit card's next message will fill this in." : "Your bank's next message will fill this in." };
   // the bill after the salary is taken off too: short of that isn't the same as short of money now
   if (free.left < 0) return free.balance >= total(d.before) ? { words: `Enough until ${until.salary ? 'your salary' : shortDate(until.day)}, but not for the card bill after it`, tone: 'warn' } : { words: 'More is due than you have', tone: 'bad' };
   const usual = (month?.perDay ?? 0) * Math.max(0, days);
-  return { words: when, ...(usual > free.left ? { more: `Your usual days until then come to about\u00a0${whole(roughly(usual))}` } : {}) };
+  return { words: when, ...(until.salary ? {} : { ask: true as const }), ...(usual > free.left ? { more: `Your usual days until then come to about\u00a0${whole(roughly(usual))}` } : {}) };
 }
 
 export function Coming({ go }: { go: (path: string) => void }) {
@@ -56,7 +57,7 @@ export function Coming({ go }: { go: (path: string) => void }) {
       <section class="card">
         <p class="label">{until.salary ? 'Free until your salary' : `Free until ${shortDate(until.day)}`}</p>
         {free ? <Figure value={free.left} unit={cur()} /> : <span class="hero-figure"><span class="num figure">—</span></span>}
-        <p class={`status${says.tone ? ` ${says.tone}` : ''}`}>{says.words}{says.more && <span class="warn-ink">{says.more}</span>}</p>
+        <p class={`status${says.tone ? ` ${says.tone}` : ''}`}>{says.words}{says.ask && <button class="link" onClick={() => setOpen('setSalary')}>Set the day</button>}{says.more && <span class="warn-ink">{says.more}</span>}</p>
         {free && <button class="taken" onClick={() => setOpen('free')}>
           <Split left={free.left} taken={free.bill + free.next + free.before} />
           <span class="taken-words"><span class="num">{free.balance < 0 ? MINUS : ''}{whole(free.balance)} in your account, {free.left === free.balance ? 'nothing to pay' : `${whole(free.bill + free.next + free.before)} still to pay`}</span><ChevronRight size={16} aria-hidden="true" /></span>
@@ -85,7 +86,8 @@ export function Coming({ go }: { go: (path: string) => void }) {
 
       {open === 'free' && free && <FreeSheet d={d} onClose={close} />}
       {open === 'month' && month && <MonthSheet m={month} onClose={close} />}
-      {open === 'salary' && <SalarySheet d={d} go={go} onClose={close} />}
+      {open === 'salary' && <SalarySheet d={d} onSet={() => setOpen('setSalary')} onClose={close} />}
+      {open === 'setSalary' && <SetSalary onClose={close} onSaved={() => { close(); toast('Saved'); refresh(); }} />}
       {open === 'add' && <ItemSheet onClose={close} />}
       {obj && 'item' in obj && <ItemSheet item={obj.item} onClose={close} />}
       {obj && 'sub' in obj && <SubSheet item={obj.sub} onClose={close} />}
@@ -133,17 +135,17 @@ function BalanceAhead({ line, perDay, salary }: { line: Line; perDay: number; sa
   );
 }
 
-/** Its day, as on a calendar. The salary's isn't known, so it has a picture instead. */
+/** Its day, as on a calendar. A salary whose day isn't known has a picture instead. */
 function Mark({ i }: { i: ComingItem }) {
-  if (i.kind === 'salary') return <span class="ic leaf" style={{ '--h': 152 } as Record<string, number>} aria-hidden="true"><Landmark size={19} strokeWidth={1.8} /></span>;
-  return <span class="ic leaf" style={{ '--h': i.kind === 'planned' ? 28 : i.kind === 'subscription' ? 212 : 268 } as Record<string, number>}><small>{MON[+i.date.slice(5, 7) - 1]}</small><b class="num count">{+i.date.slice(8, 10)}</b></span>;
+  if (i.about) return <span class="ic leaf" style={{ '--h': 152 } as Record<string, number>} aria-hidden="true"><Landmark size={19} strokeWidth={1.8} /></span>;
+  return <span class={`ic leaf${i.kind === 'salary' ? ' pay' : ''}`} style={{ '--h': i.kind === 'salary' ? 152 : i.kind === 'planned' ? 28 : i.kind === 'subscription' ? 212 : 268 } as Record<string, number>}><small>{MON[+i.date.slice(5, 7) - 1]}</small><b class="num count">{+i.date.slice(8, 10)}</b></span>;
 }
 
 function List({ items, first, noun, today, tap }: { items: ComingItem[]; first: number; noun: string; today: string; tap: (i: ComingItem) => () => void }) {
   return (
     <Rows items={items} first={first} noun={noun}>{i => (
       <li key={`${i.kind} ${i.id ?? i.name} ${i.date}`}><button class="tx" onClick={tap(i)}><Mark i={i} />
-        <span class="tx-main"><span class="name"><bdi class="t">{i.name}</bdi></span><span class={`sub${!i.about && i.date < today ? ' warn-ink' : ''}`}>{dueWords(i, today)}</span></span>
+        <span class="tx-main"><span class="name"><bdi class="t">{i.name}</bdi></span><span class={`sub${i.kind !== 'salary' && i.date < today ? ' warn-ink' : ''}`}>{dueWords(i, today)}</span></span>
         <span class={`num amount${i.kind === 'salary' ? ' in' : ''}`}>{i.kind === 'salary' ? '+' : ''}{money(i.amount)}</span></button></li>
     )}</Rows>
   );
@@ -167,15 +169,15 @@ function FreeSheet({ d, onClose }: { d: ComingData; onClose: () => void }) {
   );
 }
 
-/** The days it came on: what "about" is worked out from. */
-function SalarySheet({ d, go, onClose }: { d: ComingData; go: (path: string) => void; onClose: () => void }) {
-  const today = cairoToday(), next = d.after.filter(i => i.kind === 'salary');
+/** The days it came on: what "about" is worked out from, unless you set the day. */
+function SalarySheet({ d, onSet, onClose }: { d: ComingData; onSet: () => void; onClose: () => void }) {
+  const today = cairoToday(), next = d.after.find(i => i.kind === 'salary')!, n = daysTo(today, next.date);
   return (
     <Sheet title="Your salary" onClose={onClose}>
-      <div><Figure value={next[0].amount} unit={cur()} sign="+" /><p class="status">{dueWords(next[0], today)}</p></div>
-      <div><h3 class="sheet-h">It came on</h3><dl class="kv">{d.came.map(p => <div key={`${p.date} ${p.amount}`}><dt>{dayName(p.date, today)}</dt><dd class="num">{money(p.amount)}</dd></div>)}</dl></div>
-      <p class="hint">The next day is worked out from these, so it's never exact.</p>
-      <button class="btn full" onClick={() => go('/settings/salary')}>Change your salary</button>
+      <div><Figure value={next.amount} unit={cur()} sign="+" /><p class="status">{next.about ? dueWords(next, today) : `${n < 0 ? 'Was due ' : ''}${dayName(next.date, today)}, ${inDays(n)}`}</p></div>
+      {d.came.length > 0 && <div><h3 class="sheet-h">It came on</h3><dl class="kv">{d.came.map(p => <div key={`${p.date} ${p.amount}`}><dt>{dayName(p.date, today)}</dt><dd class="num">{money(p.amount)}</dd></div>)}</dl></div>}
+      <p class="hint">{next.about ? "The next day is worked out from these, so it's never exact. If you know the day, you can set it." : 'You set this day. It can still come a few days early or late.'}</p>
+      <button class="btn full" onClick={onSet}>{next.about ? 'Set the day' : 'Change the day'}</button>
     </Sheet>
   );
 }

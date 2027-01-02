@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { ahead, dailySpending, dueFrom, duesOf, monthEnd, monthlyParts, openDue, paidOnTime, payCame, paydays, settle, type Habit, type Known, type Pay, type Planned, type Untied } from '../src/ledger/coming.ts';
 import type { Entry } from '../src/ledger/build.ts';
 
-const payday = (pays: Pay[], today: string, parts?: number[]) => paydays(pays, today, parts)[0] ?? null;
+const payday = (pays: Pay[], today: string, salaryParts?: number[]) => paydays(pays, today, { salaryParts })[0] ?? null;
 const pays = (...days: string[]) => days.map(date => ({ date, amount: 9000 }));
 const entry = (date: string, amount: number, more: Partial<Entry> = {}): Entry => ({ id: date + amount, date, account: 'current', type: 'expense', amount, currency: 'EGP', merchant: 'Somewhere', category: 'Shopping', source: 'sms', needsReview: false, ...more });
 
@@ -32,8 +32,46 @@ test('a salary in parts: the next part counts, and parts that come together are 
   assert.deepEqual(payday(close, '2026-06-01', [6000, 3000]), { day: '2026-06-25', amount: 9000, late: false });
   assert.deepEqual(payday(close, '2026-06-01'), { day: '2026-06-25', amount: 9000, late: false });
   // the other parts are known too
-  assert.deepEqual(paydays(two, '2026-06-01', [6000, 3000]).map(p => [p.day, p.amount]), [['2026-06-10', 3000], ['2026-06-25', 6000]]);
+  assert.deepEqual(paydays(two, '2026-06-01', { salaryParts: [6000, 3000] }).map(p => [p.day, p.amount]), [['2026-06-10', 3000], ['2026-06-25', 6000]]);
   assert.deepEqual(payCame(two, '2026-05-20').map(p => p.date), ['2026-05-10', '2026-04-25', '2026-04-10', '2026-03-25', '2026-03-10']);
+});
+test('a day you set is the day, whatever the days before it say', () => {
+  const on = (day: number, list: Pay[], today: string) => { const p = paydays(list, today, { salary: 8000, salaryDays: [day] }); assert.equal(p.length, 1); return [p[0].day, p[0].late]; };
+  const came = pays('2026-04-23', '2026-05-26');
+  assert.deepEqual(paydays(came, '2026-06-10', { salary: 8000, salaryDays: [25] }), [{ day: '2026-06-25', amount: 9000, late: false, on: 25 }]);
+  assert.deepEqual(on(25, came, '2026-06-25'), ['2026-06-25', false]);                              // today
+  // early, before a holiday: that was June's. Late: still that month's
+  assert.deepEqual(on(25, [...came, ...pays('2026-06-16')], '2026-06-17'), ['2026-07-25', false]);
+  assert.deepEqual(on(25, [...came, ...pays('2026-07-02')], '2026-07-03'), ['2026-07-25', false]);
+  // not here yet: any day now, for two weeks. Then the next month's, and never "nobody knows"
+  assert.deepEqual(on(25, came, '2026-06-27'), ['2026-06-25', true]);
+  assert.deepEqual(on(25, came, '2026-07-10'), ['2026-06-25', true]);
+  assert.deepEqual(on(25, came, '2026-07-11'), ['2026-07-25', false]);
+  assert.deepEqual(on(25, came, '2026-10-02'), ['2026-10-25', false]);
+  // a new job pays on another day: the last salary wasn't for this one
+  assert.deepEqual(on(25, pays('2026-05-10', '2026-06-10'), '2026-06-12'), ['2026-06-25', false]);
+  // the last day of the month, whatever its length
+  assert.deepEqual(on(31, pays('2026-01-29'), '2026-02-10'), ['2026-02-28', false]);
+  assert.deepEqual(on(31, pays('2026-02-28'), '2026-03-01'), ['2026-03-31', false]);
+  assert.deepEqual(on(30, pays('2026-03-30'), '2026-04-20'), ['2026-04-30', false]);
+});
+test('a day you set needs no salary from before, only an amount', () => {
+  assert.deepEqual(paydays([], '2026-06-10', { salary: 8000, salaryDays: [25] }), [{ day: '2026-06-25', amount: 8000, late: false, on: 25 }]);
+  assert.deepEqual(paydays([], '2026-06-26', { salary: 8000, salaryDays: [25] }).map(p => p.day), ['2026-07-25']);
+  assert.deepEqual(paydays([], '2026-06-10', { salary: 0, salaryDays: [25] }), []);
+  assert.deepEqual(paydays([], '2026-06-10', { salary: 8000, salaryDays: [0] }), []);
+});
+test('each part of a salary can have its own day, set or not', () => {
+  const two = ['2026-04', '2026-05'].flatMap(m => [{ date: `${m}-11`, amount: 3000 }, { date: `${m}-24`, amount: 6000 }]), salaryParts = [6000, 3000];
+  const next = (salaryDays: number[], list = two) => paydays(list, '2026-06-01', { salary: 9000, salaryParts, salaryDays }).map(p => `${p.day} ${p.amount}${p.on ? '' : ' about'}`);
+  assert.deepEqual(next([25, 10]), ['2026-06-10 3000', '2026-06-25 6000']);
+  assert.deepEqual(next([25, 0]), ['2026-06-11 3000 about', '2026-06-25 6000']);
+  assert.deepEqual(next([25, 10], []), ['2026-06-10 3000', '2026-06-25 6000']);
+  // on two days you set, they're two payments, however close. On the same day they're one
+  const close = two.map(p => (p.amount === 3000 ? { ...p, date: `${p.date.slice(0, 8)}26` } : p));
+  assert.deepEqual(next([25, 27], close), ['2026-06-25 6000', '2026-06-27 3000']);
+  assert.deepEqual(next([25, 25], close), ['2026-06-25 9000']);
+  assert.deepEqual(next([0, 0], close), ['2026-06-24 9000 about']);
 });
 
 const plan = (more: Partial<Planned> = {}): Planned => ({ id: 'a', name: 'Car insurance', amount: 4200, date: '2026-06-20', added: '2026-06-01', ...more });
@@ -163,6 +201,13 @@ test('the balance ahead: what is late goes tomorrow, a late salary comes in a we
   assert.deepEqual(line.steps.map(x => [x.day, x.names.join(), x.amount]), [['2026-06-29', 'Car insurance', -100], ['2026-07-01', 'School,Gym', -75], ['2026-07-05', 'Salary', 9000]]);
   assert.equal(ahead(known({ balance: undefined })).line, undefined);
   assert.equal(ahead(known({ card: { known: false, next: { amount: 0, due: '2026-07-05' } } })).line, undefined);
+});
+test('on a day you set, the list does not say "about", and the line keeps to the last day of each month', () => {
+  const a = ahead(known({ pays: [{ day: '2026-06-25', amount: 9000, late: false, on: 25 }] })), guess = ahead(known());
+  assert.deepEqual([a.until, a.after[0].about], [{ day: '2026-06-25', salary: true, set: true }, undefined]); assert.deepEqual([guess.until, guess.after[0].about], [{ day: '2026-06-25', salary: true }, true]);
+  assert.deepEqual([a.free, a.before, a.line], [guess.free, guess.before, guess.line]);                     // the same sum either way
+  const end = ahead(known({ today: '2026-02-10', pays: [{ day: '2026-02-28', amount: 9000, late: false, on: 31 }], card: { known: true, next: { amount: 10, due: '2026-04-05' } }, repeating: [], planned: [] })).line!;
+  assert.deepEqual(end.steps.filter(x => x.names[0] === 'Salary').map(x => x.day), ['2026-02-28', '2026-03-31']);
 });
 test('paid ones are kept in sight for a month', () => {
   const a = ahead(known({ planned: [{ ...plan(), done: { day: '2026-06-01', by: 'Insurance Co' } }, { ...plan({ id: 'old', date: '2026-03-01' }), done: { day: '2026-03-01' } }] }));

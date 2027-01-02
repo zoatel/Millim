@@ -47,7 +47,7 @@
  *   GET  /api/report                                      ← the messages Millim couldn't read { messages: [{ text, loose? }] } (src/report.ts hides what's private in them)
  *   GET  /api/update    · POST /api/update { hook? }       ← can it update itself { ready } · have Cloudflare deploy the newest version (scripts/deploy.mjs)
  *   GET  /api/config · POST /api/config { bank?, timeZone?, accounts? }   ← your bank, time zone and accounts (Settings → Accounts)
- *   GET  /api/settings · POST /api/settings { salary?, salaryParts?, salaryFrom?, oneOffThreshold? }    ← your money rules + the app's status
+ *   GET  /api/settings · POST /api/settings { salary?, salaryParts?, salaryDays?, salaryFrom?, oneOffThreshold? }    ← your money rules + the app's status
  *   POST /api/pair · GET /api/pair                        ← a one-time code to sign in another device { code, until } · is it still unused { open }
  *   GET  /api/devices · DELETE ?id=…                      ← who is signed in { devices, shared } · sign one out (an id, "me", or "shared": API_TOKEN)
  *   POST /api/devices/own { fresh? }                      ← a token of this device's own, if it uses the shared one (or `fresh`) { token? }
@@ -86,7 +86,7 @@ import { ownName } from '../src/ledger/who.ts';
 import { fxOf } from '../src/ledger/fees.ts';
 import type { ParsedSms } from '../src/parser/types.ts';
 import { accountOf } from '../src/ledger/accounts.ts';
-import { FORMAT, isState, isTimeZone, isWhole, PARTS, PRIVATE_KEYS, PRIVATE_PREFIXES, type Part } from '../src/backup.ts';
+import { FORMAT, isMonthDay, isState, isTimeZone, isWhole, PARTS, PRIVATE_KEYS, PRIVATE_PREFIXES, type Part } from '../src/backup.ts';
 import { DEPLOY_HOOK } from '../src/version.ts';
 import { isSetUp, accountById, config, cur, hasCard, household, idOf, owedBy, useConfig, type AppConfig } from '../src/config.ts';
 import { POLICY } from '../src/ledger/policy.ts';
@@ -366,7 +366,7 @@ async function save(from: Start, values: { state?: LiveState; config?: AppConfig
 }
 
 // Bump when a kept shape changes, or when Millim learns new places: a deploy then never shows an old answer.
-const CACHE_VERSION = 19;
+const CACHE_VERSION = 20;
 /**
  * A worked-out answer, kept as text until something it depends on changes (its key holds the count it was made at).
  * If something changed while it was being worked out, it's given but not kept.
@@ -917,7 +917,7 @@ async function coming(from: Start) {
   const old = [current, card].filter(b => b?.fromStatement).map(b => b!.at.slice(0, 10)).sort()[0];   // the bank hasn't said anything since
   return {
     updatedAt: now, today,
-    ...ahead({ today, balance: current?.value, pays: paydays(pays, today, from.state.policy?.salaryParts), repeating, planned: settled,
+    ...ahead({ today, balance: current?.value, pays: paydays(pays, today, from.state.policy), repeating, planned: settled,
       ...(hasCard() ? { card: { known: !!card, next: live.card.next, ...(st && !st.paid ? { bill: { amount: st.unpaid, due: st.due } } : {}) } } : {}) }),
     came: payCame(pays, today), ...(old ? { balanceFrom: old } : {}),
     month: month && { name: MONTHS[+ym.slice(5) - 1], usual: closed.stats.typical, ...month },
@@ -1548,7 +1548,7 @@ export default {
       }
 
       if (route === 'POST /api/settings') {
-        const b = await body<{ salary?: number; salaryParts?: number[]; salaryFrom?: PayFrom | null; oneOffThreshold?: number }>(), policy = { ...state.policy };
+        const b = await body<{ salary?: number; salaryParts?: number[]; salaryDays?: number[]; salaryFrom?: PayFrom | null; oneOffThreshold?: number }>(), policy = { ...state.policy };
         for (const k of ['salary', 'oneOffThreshold'] as const) if (b[k] !== undefined) {
           const v = amountOf(b[k]);
           if (!(k === 'salary' ? v >= 0 : v > 0)) no(k === 'salary' ? 'The salary must be an amount, or 0 for none.' : 'The amount must be more than 0.');
@@ -1562,6 +1562,11 @@ export default {
           if (parts.length) policy.salary = r2(parts.reduce((t, x) => t + x, 0));
           if (parts.length > 1) policy.salaryParts = parts;
         }
+        // the day it comes, for each part. A new amount keeps its day; other parts, or no salary at all, don't
+        const each = policy.salary ? policy.salaryParts?.length ?? 1 : 0, days = b.salaryDays ?? (policy.salaryDays?.length === each ? policy.salaryDays : []);
+        if (!Array.isArray(days) || days.length > 6 || !days.every(isMonthDay)) no('The day your salary comes must be from 1 to 31.');
+        delete policy.salaryDays;
+        if (each && days.some(d => d > 0)) policy.salaryDays = Array.from({ length: each }, (_, i) => days[i] ?? 0);
         const rules = { ...state.rules };
         if (b.salaryFrom !== undefined) {                      // whose deposits are your salary: closed months follow
           const name = nameLetters(line(b.salaryFrom?.name, 120)), least = b.salaryFrom?.least === undefined ? 0 : amountOf(b.salaryFrom.least);

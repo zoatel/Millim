@@ -7,7 +7,7 @@ import { Lock } from 'lucide-preact';
 import { api, checkToken, setToken, type People, type PlaceList } from '../api.ts';
 import { NamePlaces, toName } from '../namePlaces.tsx';
 import { Meet, strangers } from '../meet.tsx';
-import { choiceId, firstPick, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
+import { choiceId, firstPick, partsOf, SalaryDays, SalaryField, salaryBody, type SalaryPick } from '../salary.tsx';
 import { cairoToday, cur, money, monthName, whole } from '../format.ts';
 import { config, useConfig, type Account, type AppConfig } from '../../../src/config.ts';
 import { combineStatements, listOf, nextMonth, type Found } from '../../../src/statements/read.ts';
@@ -263,7 +263,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       {withCard && <NumField label="Owed on the credit card now" value={owed} onChange={setOwed} minus hint="The total, not only the last statement." />}
       {withCard && last && last.amountDue > 0 && <label class="set-row static boxed"><span class="set-label">{monthName(last.month).split(' ')[0]}'s card statement is paid<span class="sub num">{money(last.amountDue)} {cur()}</span></span>
         <input type="checkbox" role="switch" checked={settled} onChange={e => setSettled((e.target as HTMLInputElement).checked)} /></label>}
-      {debit.numbers.length > 0 && <SalaryField choices={all.found.pay} value={salary} onChange={setSalary} />}
+      {debit.numbers.length > 0 && <><SalaryField choices={all.found.pay} value={salary} onChange={p => setSalary({ ...p, days: salary.days })} /><SalaryDays parts={partsOf(salary, all.found.pay)} value={salary.days} onChange={days => setSalary({ ...salary, days })} /></>}
       {err && <p class="error-line" role="alert">{err}</p>}
       <div class="row-actions">{back(2)}<button class="btn primary" disabled={busy || [balance, owed, salary.which === 'other' ? salary.amount : 0].some(Number.isNaN)} onClick={finish}>{busy ? (has ? 'Building your history…' : 'Saving…') : 'Continue'}</button></div>
     </Frame>

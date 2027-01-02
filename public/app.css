@@ -843,7 +843,8 @@ input[type="date"].control { appearance: none; min-width: 0; text-align: left; }
 .taken + .quiet-row { margin-top: 6px; }
 @media (hover: hover) { .taken:hover { color: var(--text); } }
 /* a day, as on a calendar */
-.leaf { width: auto; min-width: 40px; height: auto; min-height: 42px; padding: 4px 2px; align-content: center; } .leaf small { font-size: 12px; line-height: 14px; font-weight: 500; } .leaf b { font-size: 17px; line-height: 19px; font-weight: 650; }
+.leaf { width: auto; min-width: 40px; height: auto; min-height: 42px; padding: 4px 2px; align-content: center; } .leaf small { font-size: 12px; line-height: 14px; font-weight: 500; } .leaf b { font-size: 17px; line-height: 19px; font-weight: 650; } .leaf.pay { color: var(--positive); }
+.coming .status .link { display: block; color: var(--link); padding: 11px 0; margin: -7px 0 -11px; }
 .coming .rows > li + li:has(.leaf)::before { left: 52px; }
 .head-sum { color: var(--muted); font-size: 15px; }
 /* where the month may end: spent, how far it can go, and the likeliest */
