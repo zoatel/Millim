@@ -1,14 +1,14 @@
 // Investments — "What is everything I hold worth now?"
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Banknote, Bitcoin, ChartPie, ChevronRight, RefreshCw, ScrollText, Search, Shapes, TrendingUp } from 'lucide-preact';
+import { Banknote, Bitcoin, ChartPie, ChevronRight, RefreshCw, ScrollText, Search, Shapes, TrendingUp, X } from 'lucide-preact';
 import { Fragment, type ComponentChildren } from 'preact';
-import { COINS, CURRENCIES, gramPrice, KINDS, keysOf, PURITIES, SHOPS, typedKey, valuePositions, type Gaps, type Holding, type Kind, type Position, type Price, type Prices } from '../../../src/assets/holdings.ts';
+import { COINS, CURRENCIES, gramPrice, holdingName, KINDS, keysOf, PURITIES, SHOPS, typedKey, valuePositions, type Gaps, type Holding, type Kind, type PaidWith, type Position, type Price, type Prices } from '../../../src/assets/holdings.ts';
 import { MARKETS, SHOP_SOURCE, type Found } from '../../../src/assets/quotes.ts';
 import { config } from '../../../src/config.ts';
 import { amountIn } from '../amount.ts';
-import { api, loaded, type Summary } from '../api.ts';
+import { api, loaded, type Payment, type Summary } from '../api.ts';
 import { cairoToday, cur, dayShort, money, MON, shortDate, signed, whole } from '../format.ts';
-import { ask, Avatar, Blank, Empty, EmptyLine, Figure, Rows, Seg, Sheet, SkeletonRows, toast, useApi } from '../ui.tsx';
+import { ask, Avatar, Blank, Empty, EmptyLine, ErrorLine, Figure, Rows, Seg, Sheet, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
 
 // ---------- how each kind looks ----------
 /** A bar of gold, or of silver. */
@@ -40,16 +40,7 @@ const daysSince = (at: string) => (Date.parse(cairoToday()) - Date.parse(at.slic
 const typedPrice = (k: Kind) => k === 'fund' || k === 'other';
 const purityName = (kind: Kind, n: number) => (kind === 'gold' ? `${n}K` : String(n));
 
-const nameOf = (p: Holding & { kind?: Kind }) => {
-  switch (p.kind) {
-    case 'gold': return `Gold ${p.purity}K`;
-    case 'silver': return `Silver ${p.purity}`;
-    case 'cash': return p.symbol === cur() ? 'Cash' : CURRENCIES[p.symbol] ?? p.symbol;
-    case 'crypto': return COINS[p.symbol] ?? p.symbol;
-    case 'fund': case 'certificate': case 'other': return p.name ?? LOOK[p.kind].name;
-    default: return p.symbol;
-  }
-};
+const nameOf = (p: Position) => holdingName(p) || LOOK[p.kind].name;
 /** One quiet fact about it. A price that hasn't moved for a while says from when it is. */
 function factOf(p: Position): string {
   const n = COUNT.format(p.shares), at = p.price == null ? '' : ` at ${priced(p.price)}${p.currency ? ` ${p.currency}` : ''}`;
@@ -67,11 +58,13 @@ function factOf(p: Position): string {
 /** "243 more than you paid" */
 const than = (pl: number, more = '') => { const n = Math.round(pl); return n ? <><span class="num">{whole(n)}</span> {n < 0 ? 'less' : 'more'} than you paid{more}</> : <>The same as you paid{more}</>; };
 
-export function Investments({ onChange }: { onChange: () => void }) {
+/** `start`: the one to open, from a payment that bought it. */
+export function Investments({ start, onChange }: { start?: string; onChange: () => void }) {
   const { data: s, error, reload } = useApi<Summary>('summary');
   const [editing, setEditing] = useState<Position | 'new' | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false), [opened, setOpened] = useState(!start);
   if (!s) return <Blank title="Investments" error={error} retry={reload} figure />;
+  if (!opened) { setOpened(true); setEditing(s.investments.positions.find(p => p.id === start) ?? null); }
   const refresh = async () => { setRefreshing(true); try { const r = await api<{ updated: string[] }>('prices/refresh', { body: {} }); toast(r.updated.length ? 'Prices are up to date' : 'No prices found'); reload(); onChange(); } catch (x) { toast((x as Error).message); } setRefreshing(false); };
   const inv = s.investments, worth = (p: Position) => p.value ?? p.cost ?? 0, positions = [...inv.positions].sort((a, b) => worth(b) - worth(a));
   const market = positions.filter(p => p.priceAt && !typedPrice(p.kind)), paidFor = positions.filter(p => p.cost != null).length, change = Math.round(inv.pl), latest = market.map(p => p.priceAt!).sort().at(-1);
@@ -109,16 +102,18 @@ export function Investments({ onChange }: { onChange: () => void }) {
 // ---------- adding one, or changing it ----------
 interface Form { symbol: string; market: string; name: string; currency: string; count: string; avg: string; paid: string; price: string; purity: number; rate: string; until: string;
   /** What a shop pays for a gram: being typed (null: not touched), or back to the world price. */
-  gram: string | null; world: boolean }
+  gram: string | null; world: boolean;
+  /** The payments that bought it. */
+  pay: PaidWith[] }
 const n = (s: string) => (s.trim() ? amountIn(s) : 0);
 const digits = (x?: number) => (x ? COUNT.format(x) : '');
 /** The kinds that are in a currency of their own. (A coin's is only its price's.) */
 const OWN_MONEY: Kind[] = ['share', 'certificate', 'other'];
 const asForm = (p: Position): Form => ({
   symbol: p.symbol, market: p.market ?? '', name: p.name ?? '', currency: (OWN_MONEY.includes(p.kind) && p.currency) || cur(), count: digits(p.shares), avg: digits(p.avgCost), paid: digits(p.paid),
-  price: typedPrice(p.kind) ? digits(p.price) : '', purity: p.purity ?? 0, rate: digits(p.rate), until: p.until ?? '', gram: null, world: false,
+  price: typedPrice(p.kind) ? digits(p.price) : '', purity: p.purity ?? 0, rate: digits(p.rate), until: p.until ?? '', gram: null, world: false, pay: p.payments ?? [],
 });
-const blank = (kind: Kind): Form => ({ symbol: kind === 'cash' ? (cur() === 'USD' ? 'EUR' : 'USD') : kind === 'crypto' ? 'BTC' : '', market: config().prices.market, name: '', currency: cur(), count: '', avg: '', paid: '', price: '', purity: kind === 'gold' ? 21 : PURITIES.silver[0], rate: '', until: '', gram: null, world: false });
+const blank = (kind: Kind): Form => ({ symbol: kind === 'cash' ? (cur() === 'USD' ? 'EUR' : 'USD') : kind === 'crypto' ? 'BTC' : '', market: config().prices.market, name: '', currency: cur(), count: '', avg: '', paid: '', price: '', purity: kind === 'gold' ? 21 : PURITIES.silver[0], rate: '', until: '', gram: null, world: false, pay: [] });
 
 interface Market { prices: Prices; gaps: Gaps }
 /** What the market says these are worth. Without an answer the sheet works all the same. `typing`: wait for the whole name. */
@@ -139,7 +134,8 @@ function HoldingSheet({ p, held, onOpen, onClose, onSaved }: { p: Position | nul
   const [f, setF] = useState<Form>(() => (p ? asForm(p) : blank('share')));
   const [chosen, setChosen] = useState<Found | 'typed' | null>(null);     // the share, once it's found
   const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
-  const step = !kind ? 'kinds' : kind === 'share' && !p && !chosen ? 'find' : 'form', first = useRef(true);
+  const [picking, setPicking] = useState(false), sum = useRef('');      // choosing a payment; and the amount that the chosen ones filled in
+  const step = !kind ? 'kinds' : kind === 'share' && !p && !chosen ? 'find' : picking ? 'pay' : 'form', first = useRef(true);
   // the button that was tapped is gone: the next step gets the focus (and the search its keyboard)
   useLayoutEffect(() => { if (first.current) { first.current = false; return; } document.querySelector<HTMLElement>(step === 'find' ? '.sheet input[type="search"]' : '.sheet')?.focus({ preventScroll: true }); }, [step]);
   const set = (x: Partial<Form>) => { setF(was => ({ ...was, ...x })); setErr(null); };
@@ -150,14 +146,14 @@ function HoldingSheet({ p, held, onOpen, onClose, onSaved }: { p: Position | nul
     id: p?.id ?? 'new', kind, symbol: f.symbol.trim().toUpperCase(), market: f.market, shares: kind === 'other' ? 1 : n(f.count) || 0, avgCost: kind === 'share' ? n(f.avg) || 0 : 0, purity: f.purity,
     ...(n(f.paid) > 0 ? { paid: n(f.paid) } : {}), ...(f.currency !== cur() ? { currency: f.currency } : {}), ...(n(f.rate) > 0 ? { rate: n(f.rate) } : {}),
   };
-  const keys = draft && step === 'form' && !(kind === 'share' && !draft.symbol) && !(chosen === 'typed') ? keysOf(draft) : [];
+  const keys = draft && (step === 'form' || step === 'pay') && !(kind === 'share' && !draft.symbol) && !(chosen === 'typed') ? keysOf(draft) : [];
   const { data: market, loading } = usePrices(keys, !!p, kind === 'crypto' && !(f.symbol in COINS));
   const metal = kind === 'gold' || kind === 'silver' ? kind : null, gaps = market?.gaps ?? {}, prices: Prices = { ...market?.prices };
   if (draft && n(f.price) > 0) prices[typedKey(draft)] = { price: n(f.price), at: cairoToday(), ...(draft.currency ? { currency: draft.currency } : {}) };
   const world = metal ? gramPrice(metal, f.purity, prices) : undefined, typedGram = f.gram !== null && n(f.gram) > 0 ? n(f.gram) : 0;
   const gap = metal && !f.world && f.gram === null ? gaps[metal] : undefined;
   const asked: Gaps = !metal ? gaps : typedGram && world ? { [metal]: { ratio: typedGram / world, at: cairoToday() } } : gap ? { [metal]: gap } : {};
-  const now = draft && step === 'form' ? valuePositions([draft], prices, asked).positions[0] : null;
+  const now = draft && (step === 'form' || step === 'pay') ? valuePositions([draft], prices, asked).positions[0] : null;
 
   const need = !kind ? [] : kind === 'share' ? [f.symbol.trim(), n(f.count), n(f.avg)] : kind === 'fund' ? [f.name.trim(), n(f.count), n(f.price)] : kind === 'other' ? [f.name.trim(), n(f.price)] : kind === 'certificate' ? [f.name.trim(), n(f.count)] : [n(f.count)];
   const numbers = [f.count, f.avg, f.paid, f.price, f.rate, f.gram ?? ''].every(x => !x.trim() || n(x) >= 0);      // not a word, and nothing below zero
@@ -166,9 +162,17 @@ function HoldingSheet({ p, held, onOpen, onClose, onSaved }: { p: Position | nul
     ...(p ? { id: p.id } : {}), kind, symbol: f.symbol.trim(), market: f.market, name: f.name.trim(), shares: n(f.count), avgCost: n(f.avg), paid: n(f.paid) || null, purity: f.purity,
     ...(kind === 'share' ? (chosen && chosen !== 'typed' ? { currency: chosen.currency } : {}) : { currency: f.currency }), rate: n(f.rate) || null, until: f.until || null,
     ...(n(f.price) > 0 && (!typedPrice(kind!) || !p || n(f.price) !== p.price || f.currency !== (p.currency ?? cur())) ? { price: n(f.price) } : {}), ...(metal && (f.world || f.gram !== null) ? { gram: typedGram || null } : {}),
+    ...(JSON.stringify(f.pay) !== JSON.stringify(p?.payments ?? []) ? { payments: f.pay } : {}),
   } }));
-  const remove = async () => await ask({ title: `Remove ${nameOf(p!)}?`, text: 'It leaves your net worth. You can add it again.', yes: 'Remove', danger: true }) && run('Removed', () => api(`holdings?id=${encodeURIComponent(p!.id)}`, { method: 'DELETE' }));
-  const back = () => { setErr(null); if (chosen) setChosen(null); else setKind(null); };
+  // what the chosen payments come to is what was paid, unless you typed that yourself
+  const total = (pay: PaidWith[]) => Math.round(pay.reduce((t, x) => t + x.amount, 0) * 100) / 100;
+  const setPay = (pay: PaidWith[]) => {
+    const at = kind === 'share' || (kind === 'certificate' && f.currency !== cur()) ? null : kind === 'certificate' || (kind === 'cash' && f.symbol === cur()) ? 'count' as const : 'paid' as const, mine = at && (!f[at].trim() || f[at] === sum.current);
+    if (mine) sum.current = digits(total(pay));
+    set({ pay, ...(mine ? { [at]: sum.current } : {}) }); setPicking(false);
+  };
+  const remove = async () => await ask({ title: `Remove ${nameOf(p!)}?`, text: p!.payments?.length ? `It leaves your net worth. What you paid for it still isn't counted as spending.` : 'It leaves your net worth. You can add it again.', yes: 'Remove', danger: true }) && run('Removed', () => api(`holdings?id=${encodeURIComponent(p!.id)}`, { method: 'DELETE' }));
+  const back = () => { setErr(null); if (picking) setPicking(false); else if (chosen) setChosen(null); else setKind(null); };
 
   const text = (key: 'count' | 'avg' | 'paid' | 'price' | 'rate', label: ComponentChildren, unit: ComponentChildren, hint?: ComponentChildren) => (
     <label class="field"><span>{label}</span><span class="amount-input"><input class="control num" inputMode="decimal" autoComplete="off" value={f[key]} onInput={e => set({ [key]: (e.target as HTMLInputElement).value })} /><span class={`unit${typeof unit === 'string' && unit.length > 6 ? ' wide' : ''}`}>{unit}</span></span>{hint && <span class="hint">{hint}</span>}</label>
@@ -179,11 +183,11 @@ function HoldingSheet({ p, held, onOpen, onClose, onSaved }: { p: Position | nul
       <select class="control unit-pick" aria-label="Currency" value={value} onChange={e => change((e.target as HTMLSelectElement).value)}>{[...new Set([cur(), ...Object.keys(CURRENCIES)])].map(c => <option key={c} value={c}>{c}</option>)}</select></span></div>
   );
   const naming = (label: string, example: string) => <label class="field"><span>{label}</span><input class="control" autoComplete="off" maxLength={40} dir="auto" placeholder={example} value={f.name} onInput={e => set({ name: (e.target as HTMLInputElement).value })} /></label>;
-  const unit = f.currency || cur();
+  const unit = f.currency || cur(), atHome = kind === 'cash' && f.symbol === cur(), bought = <BoughtWith label={atHome ? 'Taken out with' : 'Bought with'} pay={f.pay} cost={now?.cost} id={p?.id} onPick={() => setPicking(true)} onRemove={i => setPay(f.pay.filter((_, k) => k !== i))} />;
 
   return (
-    <Sheet title={p ? nameOf(p) : step === 'kinds' ? 'What do you have?' : step === 'find' ? 'Which share?' : chosen && chosen !== 'typed' ? chosen.symbol : LOOK[kind!].name} onClose={onClose} footer={step === 'kinds' ? undefined : <>
-      {p ? <button class="btn ghost danger" disabled={busy} onClick={remove}>Remove</button> : <button class="btn ghost" disabled={busy} onClick={back}>Back</button>}
+    <Sheet title={step === 'pay' ? (atHome ? 'Which payment was it?' : 'Which payment bought it?') : p ? nameOf(p) : step === 'kinds' ? 'What do you have?' : step === 'find' ? 'Which share?' : chosen && chosen !== 'typed' ? chosen.symbol : LOOK[kind!].name} onClose={onClose} footer={step === 'kinds' ? undefined : <>
+      {p && !picking ? <button class="btn ghost danger" disabled={busy} onClick={remove}>Remove</button> : <button class="btn ghost" disabled={busy} onClick={back}>Back</button>}
       <span class="grow" />
       {step === 'form' && <button class="btn primary" disabled={busy || need.some(x => !x) || !numbers || !changed} onClick={save}>{busy ? 'Saving…' : p ? 'Save' : 'Add'}</button>}
     </>}>
@@ -192,6 +196,8 @@ function HoldingSheet({ p, held, onOpen, onClose, onSaved }: { p: Position | nul
           <button type="button" key={k} class="pick" onClick={() => { setKind(k); setF(blank(k)); }}><KindTile kind={k} /><span>{LOOK[k].name}</span></button>))}</div>}
 
         {step === 'find' && <FindShare held={held} onHeld={onOpen} onPick={x => { setChosen(x); set({ symbol: x.symbol, market: x.market, name: x.name, currency: x.currency }); }} onType={symbol => { setChosen('typed'); set({ symbol, market: config().prices.market, currency: cur() }); }} />}
+
+        {step === 'pay' && <PickPayment taken={f.pay} id={p?.id} about={(now?.cost ?? 0) - total(f.pay)} onPick={x => setPay([...f.pay, { date: x.date, amount: x.amount }])} />}
 
         {step === 'form' && <>
           {kind === 'share' && <>
@@ -202,32 +208,34 @@ function HoldingSheet({ p, held, onOpen, onClose, onSaved }: { p: Position | nul
             </div> : <p class="intro about">{f.name}{now?.price != null && <>{f.name ? ', at ' : 'One is '}<span class="num">{priced(now.price)}</span> {unit}{f.name ? '' : ' now.'}</>}</p>}
             {text('count', 'How many', 'shares')}
             {text('avg', 'What each one cost you, on average', unit)}
+            {bought}
             {(chosen === 'typed' || (!loading && (now?.price == null || daysSince(now.priceAt!) > 5)) || n(f.price) > 0) && text('price', 'What one is worth now', unit)}
           </>}
 
           {metal && <>
             <div class="field"><span>{metal === 'gold' ? 'Karat' : 'Purity'}</span><Seg label={metal === 'gold' ? 'Karat' : 'Purity'} value={String(f.purity)} options={PURITIES[metal].map(x => ({ id: String(x), name: purityName(metal, x) }))} onChange={x => set({ purity: Number(x) })} /></div>
             {text('count', 'Weight', 'grams', metal === 'gold' && !p ? 'A gold pound is 8 grams of 21K.' : undefined)}
-            {paid}
+            {paid}{bought}
             <GramPrice kind={metal} purity={f.purity} world={world} gap={gap} shop={metal === 'gold' ? prices[SHOPS] : undefined} loading={loading && !market} typed={f.gram} onType={gram => set({ gram, world: false })} onWorld={() => set({ gram: null, world: true })} />
           </>}
 
-          {kind === 'cash' && <>{p ? text('count', 'How much', f.symbol) : inMoney('count', 'How much', f.symbol, c => set({ symbol: c }))}{f.symbol !== cur() && paid}</>}
+          {kind === 'cash' && <>{p ? text('count', 'How much', f.symbol) : inMoney('count', 'How much', f.symbol, c => set({ symbol: c }))}{f.symbol !== cur() && paid}{bought}</>}
 
           {kind === 'crypto' && <>
             {!p && <label class="field"><span>Coin</span><select class="control" value={f.symbol in COINS ? f.symbol : ''} onChange={e => set({ symbol: (e.target as HTMLSelectElement).value })}>{Object.entries(COINS).map(([c, name]) => <option key={c} value={c}>{name === c ? c : `${name} (${c})`}</option>)}<option value="">Another one…</option></select></label>}
             {!p && !(f.symbol in COINS) && <label class="field"><span>Its short name</span><input class="control" autoCapitalize="characters" autoComplete="off" spellcheck={false} maxLength={12} placeholder="For example: LTC" value={f.symbol} onInput={e => set({ symbol: (e.target as HTMLInputElement).value })} /></label>}
-            {text('count', 'How much', f.symbol.toUpperCase())}{paid}
+            {text('count', 'How much', f.symbol.toUpperCase())}{paid}{bought}
           </>}
 
-          {kind === 'fund' && <>{naming('Name', 'The name of the fund')}{text('count', 'How many units', 'units')}{text('price', 'What one unit is worth now', cur(), "Millim can't look this one up. Change it here when it changes.")}{paid}</>}
+          {kind === 'fund' && <>{naming('Name', 'The name of the fund')}{text('count', 'How many units', 'units')}{text('price', 'What one unit is worth now', cur(), "Millim can't look this one up. Change it here when it changes.")}{paid}{bought}</>}
 
           {kind === 'certificate' && <>{naming('Name', 'The bank, or what you call it')}{inMoney('count', 'Amount', unit, c => set({ currency: c }))}
             <div class="field-row">{text('rate', <>Interest <span class="may">optional</span></>, '% a year')}
               <label class="field"><span>Ends on <span class="may">optional</span></span><input class="control" type="date" value={f.until} onInput={e => set({ until: (e.target as HTMLInputElement).value })} /></label></div>
+            {bought}
             {p?.until && p.until <= cairoToday() && <p class="hint">It has ended. If the money is back in your account, remove this, so that it isn't counted twice.</p>}</>}
 
-          {kind === 'other' && <>{naming('What is it?', 'For example: a watch, or land')}{inMoney('price', 'What it is worth now', unit, c => set({ currency: c }))}{paid}</>}
+          {kind === 'other' && <>{naming('What is it?', 'For example: a watch, or land')}{inMoney('price', 'What it is worth now', unit, c => set({ currency: c }))}{paid}{bought}</>}
 
           {now && <Worth p={now} waiting={loading && !market} />}
         </>}
@@ -235,6 +243,58 @@ function HoldingSheet({ p, held, onOpen, onClose, onSaved }: { p: Position | nul
       {err && <p class="error-line" role="alert">{err}</p>}
     </Sheet>
   );
+}
+
+/** Two payments are the same one when their day and amount are, and their minute where both have one. */
+const samePay = (a: PaidWith, b: PaidWith) => a.date.slice(0, 10) === b.date.slice(0, 10) && Math.abs(a.amount - b.amount) < 0.01 && (a.date.length < 11 || b.date.length < 11 || a.date === b.date);
+const payDay = (x: PaidWith) => dayShort(x.date.slice(0, 10), cairoToday());
+
+/** The payments that bought it. Nobody has to say: it's for not counting them as spending. */
+function BoughtWith({ label, pay, cost, id, onPick, onRemove }: { label: string; pay: PaidWith[]; cost?: number; id?: string; onPick: () => void; onRemove: (i: number) => void }) {
+  const sum = pay.reduce((t, x) => t + x.amount, 0);
+  return (
+    <div class="field"><span>{label} <span class="may">optional</span></span>
+      {pay.length > 0 && <Chosen pay={pay} id={id} onRemove={onRemove} />}
+      <button type="button" class="control cat-field" onClick={onPick}><span class="t">{pay.length ? 'Add another payment' : 'Choose the payment'}</span><ChevronRight size={18} aria-hidden="true" /></button>
+      <span class="hint">{!pay.length ? 'It then stops counting as spending.' : cost && sum > cost * 1.05 ? <>All <span class="num">{money(sum)}</span> of it stops counting as spending, though this cost you <span class="num">{money(cost)}</span>.</> : `${pay.length > 1 ? "They aren't" : "It isn't"} counted as spending.`}</span></div>
+  );
+}
+
+/** A link keeps only the day and the amount: the names are looked up. */
+function Chosen({ pay, id, onRemove }: { pay: PaidWith[]; id?: string; onRemove: (i: number) => void }) {
+  const { data } = useApi<{ payments: Payment[] }>('holdings/payments');
+  // of two alike, the one that's linked to this
+  const name = (x: PaidWith) => { const all = (data?.payments ?? []).filter(y => samePay(x, y)); return (all.find(y => id && y.holding === id) ?? all[0])?.merchant; };
+  return <ul class="name-list">{pay.map((x, i) => { const called = name(x); return (
+    <li key={`${x.date}|${x.amount}|${i}`}><span><bdi class="t">{called ?? payDay(x)}</bdi>{called && <span class="sub block">{payDay(x)}</span>}</span>
+      <span class="row-end"><span class="num">{money(x.amount)}</span><button type="button" class="icon-btn" aria-label={`Not bought with ${called ?? 'the payment'} of ${payDay(x)}`} onClick={() => onRemove(i)}><X size={16} /></button></span></li>); })}</ul>;
+}
+
+/** Your payments of the last two years. First the ones of about what this cost, when that's known. */
+function PickPayment({ taken, id, about, onPick }: { taken: PaidWith[]; id?: string; about: number; onPick: (x: Payment) => void }) {
+  const { data, error, reload } = useApi<{ payments: Payment[] }>('holdings/payments');
+  const [words, setWords] = useState(''), [by, setBy] = useState<'newest' | 'largest'>('newest');
+  const q = words.trim().toLowerCase(), typed = amountIn(words), left = [...taken];
+  const free = (data?.payments ?? []).filter(x => { const i = left.findIndex(y => samePay(x, y)); if (i >= 0) left.splice(i, 1); return i < 0; });
+  const found = free.filter(x => !q || `${x.merchant} ${x.category} ${x.group ?? ''}`.toLowerCase().includes(q) || (typed > 0 && String(x.amount).startsWith(String(typed))));
+  const off = (x: Payment) => Math.abs(x.amount - about), near = q || !(about > 0) ? [] : found.filter(x => off(x) <= about * 0.02 && (!x.holding || x.holding === id)).sort((a, b) => off(a) - off(b)).slice(0, 3);
+  const rest = found.filter(x => !near.includes(x)); if (by === 'largest') rest.sort((a, b) => b.amount - a.amount);
+  const row = (x: Payment, i: number) => { const other = !!x.holding && x.holding !== id; return (
+    <li key={`${x.date}|${x.amount}|${x.merchant}|${i}`}><button type="button" class="tx" disabled={other} onClick={() => onPick(x)}>
+      <Tile category={x.category} />
+      <span class="tx-main"><span class="name"><bdi class="t">{x.merchant}</bdi></span><span class="sub">{payDay(x)}{x.group && !(x.holding && !other) ? <>, {other ? 'linked to' : 'part of'} <bdi>{x.group}</bdi></> : ''}</span></span>
+      <span class="num amount">{money(x.amount)}</span>
+    </button></li>); };
+  return <>
+    <label class="search"><Search size={17} aria-hidden="true" /><input type="search" placeholder="Name or amount" aria-label="Name or amount" autoComplete="off" value={words} onInput={e => setWords((e.target as HTMLInputElement).value)} /></label>
+    {error && !data && <ErrorLine error={error} retry={reload} />}
+    {!data && !error && <SkeletonRows n={7} />}
+    {data && !found.length && <EmptyLine>{q ? `Nothing in the last two years matches “${words.trim()}”.` : 'There are no payments yet.'}</EmptyLine>}
+    {near.length > 0 && <div class="field"><span>About what you paid</span><ul class="rows pick-list">{near.map(row)}</ul></div>}
+    {rest.length > 0 && <div class="field">{near.length > 0 ? <span>Or another one</span> : null}
+      <Seg label="Order" value={by} options={[{ id: 'newest', name: 'Newest' }, { id: 'largest', name: 'Largest' }]} onChange={setBy} />
+      <div class="pick-list"><Rows key={q} items={rest} first={25} noun="payments">{row}</Rows></div></div>}
+  </>;
 }
 
 /** What it comes to, as you type. */

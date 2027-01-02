@@ -3,6 +3,7 @@ import { useMemo, useState } from 'preact/hooks';
 import { useKept } from '../nav.ts';
 import { Check, ChevronLeft, ChevronRight, List, ListFilter, Search, X } from 'lucide-preact';
 import type { Entry, EntryGroup, History } from '../api.ts';
+import { boughtBy } from '../../../src/assets/holdings.ts';
 import { clock, isAsked, isForeign } from '../change.ts';
 import { cairoToday, cur, dayLabel, money, monthName, SHORT, whole, MINUS } from '../format.ts';
 import { Amount, Empty, EmptyLine, ErrorLine, Sheet, SkeletonRows, Tile, useApi } from '../ui.tsx';
@@ -138,7 +139,7 @@ export function Activity({ month: initial, only }: { month?: string; only?: stri
           <button class="btn primary" disabled={!picked.length} onClick={() => setGrouping(true)}>Group</button>
         </div>
       )}
-      {grouping && <GroupSheet selected={picked} groups={groups.data?.groups ?? []} onClose={() => setGrouping(false)} onSaved={() => { setGrouping(false); stopSelecting(); }} />}
+      {grouping && <GroupSheet selected={picked} groups={(groups.data?.groups ?? []).filter(g => !boughtBy(g.id))} onClose={() => setGrouping(false)} onSaved={() => { setGrouping(false); stopSelecting(); }} />}
       {editing && <EditEntry entry={editing} fee={feeFor(editing)} onClose={() => setEditing(null)} />}
     </div>
   );

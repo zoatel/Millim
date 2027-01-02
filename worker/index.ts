@@ -28,7 +28,8 @@
  *   POST /api/subscriptions/hide { name, hidden }         ← hide a found one that isn't a subscription
  *   POST /api/prices/refresh                              ← fetch the prices of what you hold now (also runs daily after the market closes)
  *   GET  /api/prices?keys=XAU,FX:USD,EGX:COMI&kept?       ← prices of these { prices, gaps }, now or as last kept (saves nothing) · GET /api/prices/find?q=…   ← shares by name
- *   POST /api/holdings  { id?, kind, symbol?, market?, shares, avgCost?, paid?, name?, currency?, purity?, rate?, until?, price?, gram? } · DELETE ?id=…   ← src/assets/holdings.ts
+ *   POST /api/holdings  { id?, kind, symbol?, market?, shares, avgCost?, paid?, name?, currency?, purity?, rate?, until?, price?, gram?, payments? } · DELETE ?id=…   ← src/assets/holdings.ts
+ *   GET  /api/holdings/payments                          ← what may have bought something you hold: the last two years' payments
  *   GET  /api/close/inputs                                ← everything the browser needs to close months
  *   POST /api/close/commit                                ← the closed months it computed (see web/src/screens/Statements.tsx)
  *   POST /api/household/cash { amount, items?, deposit?, note? } · DELETE ?id=…   ← the household paid you back in cash
@@ -58,7 +59,7 @@
  */
 import { parseCib, splitSms } from '../src/parser/cib.ts';
 import { computeLive, missingDays, windowStart, type LiveState, type LiveResult, type WindowSms } from '../src/live/compute.ts';
-import { CURRENCIES, gramPrice, holdingId, keysOf, KINDS, kindOf, PURITIES, SHOPS, typedKey, usedPrices, valuePositions, type Gaps, type Holding, type Kind, type Prices } from '../src/assets/holdings.ts';
+import { CURRENCIES, boughtBy, boughtGroup, gramPrice, holdingId, holdingName, keysOf, KINDS, kindOf, PURITIES, SHOPS, typedKey, usedPrices, valuePositions, type Gaps, type Holding, type Kind, type PaidWith, type Prices } from '../src/assets/holdings.ts';
 import { findQuestions, isKey, longestWord, MARKETS, priceQuestion, readFound, readPrices, SCANNER, SHOP_PRICES, shopRatio, type Row } from '../src/assets/quotes.ts';
 import type { Entry } from '../src/ledger/build.ts';
 import { applyPlaces, bareName, nameLetters, norm, normExact, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
@@ -307,7 +308,7 @@ async function save(from: Start, values: { state?: LiveState; config?: AppConfig
 }
 
 // Bump when a kept shape changes, or when Millim learns new places: a deploy then never shows an old answer.
-const CACHE_VERSION = 16;
+const CACHE_VERSION = 17;
 /**
  * A worked-out answer, kept as text until something it depends on changes (its key holds the count it was made at).
  * If something changed while it was being worked out, it's given but not kept.
@@ -448,7 +449,10 @@ async function summary(from: Start, live: LiveResult) {
     },
     household: { dueNow: h.outstanding, later: h.scheduled, open: h.open, cash: (state.rules.householdCash ?? []).slice(-5).reverse(), who: household().who, enabled: household().enabled },
     widget: config().widget, currency: cur(), hasCard: hasCard(),
-    investments: { value: inv.value, cost: inv.cost, pl: inv.pl, positions: inv.positions },
+    investments: { value: inv.value, cost: inv.cost, pl: inv.pl, positions: inv.positions.map(p => {
+      const g = state.rules.groups?.find(x => x.id === boughtGroup(p.id));
+      return g ? { ...p, payments: g.entries.map((x): PaidWith => ({ date: x.time ? `${x.date}T${x.time}` : x.date, amount: x.amount })) } : p;
+    }) },
     netWorth: r2(current - live.credit.owed + inv.value + h.outstanding + h.scheduled),
     review: live.entries.filter(e => e.needsReview && e.type !== 'transfer').length,
     // Recent: what you bought (salary, extra work and interest too, if the widget setting says so)
@@ -532,6 +536,14 @@ function severalPeople(rules: Rules, b: PeopleAtOnce): Partial<Rules> {
 async function saveRules(from: Start, rules: Partial<Rules>, more: Parameters<typeof save>[1] = {}) {
   await save(from, { ...more, state: { ...from.state, rules: { ...from.state.rules, ...rules } } }, true);
   return { ok: true };
+}
+/** Payments as the app names them, as a group keeps them. */
+const groupEntries = (list: unknown, max = 500): EntryGroup['entries'] => (Array.isArray(list) ? list as PaidWith[] : []).slice(0, max).filter(x => isDay(x?.date) && Math.abs(amountOf(x.amount)) > 0)
+  .map(x => ({ date: x.date.slice(0, 10), ...(timeIn(x.date) ? { time: timeIn(x.date) } : {}), amount: Math.abs(amountOf(x.amount)) }));
+/** The groups with this one in them, new or changed. A payment belongs to one group: taking it here removes it from any other (an emptied group goes away). */
+function withGroup(groups: EntryGroup[], g: EntryGroup): EntryGroup[] {
+  const same = (a: EntryGroup['entries'][number], c: typeof a) => a.date === c.date && Math.abs(a.amount - c.amount) < 0.01 && (!a.time || !c.time || a.time === c.time);
+  return [...groups.filter(x => x.id !== g.id).map(x => ({ ...x, entries: x.entries.filter(y => !g.entries.some(z => same(y, z))) })).filter(x => x.entries.length), ...(g.entries.length ? [g] : [])];
 }
 /** JSON lists joined into as few as fit in a value (2 MB in D1, and a letter can take 2 bytes): one request can only make so many queries. */
 function joined(lists: string[], max = 800_000): string[] {
@@ -743,7 +755,7 @@ function readHolding(x: Partial<Record<keyof Holding, unknown>>, old?: Holding):
 }
 
 /** Add one or change one. What the market prices is priced at once, so that it never starts as "no price yet" when it can be helped. */
-async function saveHolding(from: Start, x: Partial<Record<keyof Holding, unknown>> & { price?: unknown; gram?: unknown }) {
+async function saveHolding(from: Start, x: Partial<Record<keyof Holding, unknown>> & { price?: unknown; gram?: unknown; payments?: unknown }) {
   const h = await getKv(from.env, 'holdings', EMPTY.holdings()), today = cairo().slice(0, 10), typed = Number(x.price) > 0 && Number(x.price) < 1e12 ? Number(x.price) : 0;
   const old = x.id ? h.holdings.find(y => holdingId(y) === x.id) ?? no("This one isn't in your list any more.", 404) : undefined;
   if (old && x.kind !== kindOf(old)) no("This can't be changed into something else. Remove it and add a new one.");
@@ -768,8 +780,26 @@ async function saveHolding(from: Start, x: Partial<Record<keyof Holding, unknown
   }
   h.holdings = old ? h.holdings.map(y => (y === old ? next : y)) : [...h.holdings, next];
   h.prices = usedPrices(h.holdings, h.prices);
-  await save(from, { holdings: h });
+  // the payments that bought it, when you say which: they're a group that has its name
+  const groups = from.state.rules.groups ?? [], id = boughtGroup(holdingId(next)), was = groups.find(g => g.id === id), name = holdingName(next), entries = x.payments === undefined ? was?.entries ?? [] : groupEntries(x.payments, 50);
+  if (Array.isArray(x.payments) && x.payments.length !== entries.length) no(x.payments.length > 50 ? 'Choose at most 50 payments.' : 'Each payment needs its day and amount.');
+  if (x.payments !== undefined ? was || entries.length : was && was.name !== name) await saveRules(from, { groups: withGroup(groups, { id, name, spending: false, entries }) }, { holdings: h });
+  else await save(from, { holdings: h });
   return { ok: true, id: holdingId(next), ...h };
+}
+
+/**
+ * What may have bought something you hold: the money that went out in the last two years, newest first. Not fees, shared shopping or money
+ * moved between your own accounts; and what you've called a transfer yourself is here too. `holding`: what it's linked to already.
+ */
+async function payments(from: Start) {
+  const now = cairo(), since = `${Number(now.slice(0, 4)) - 2}${now.slice(4, 7)}`;
+  const out = (e: Entry) => { const t = e.groupBase?.type ?? e.type; return e.amount > 0 && (t === 'expense' || (t === 'transfer' && e.fixBase?.type === 'expense')); };
+  const these = (list: Entry[]) => list.filter(e => out(e) && e.source !== 'fee' && e.source !== 'derived' && e.currency === cur() && !['Bank Fees', 'Household'].includes(e.category)).map(readablePerson)
+    .map(e => ({ date: e.date.slice(0, 16), amount: e.amount, merchant: e.merchant, category: e.category, ...(e.group ? { group: e.groupName, ...(boughtBy(e.group) ? { holding: boughtBy(e.group) } : {}) } : {}) }));
+  // closed months are read once per change of rules, like in the other lists
+  const [closed, live] = await Promise.all([kept(from, 'closed-payments', 'closed', async () => ({ payments: these(await frozenEntries(from, { since })) })), loadLive(from)]);
+  return { payments: [...JSON.parse(closed).payments as ReturnType<typeof these>, ...these(live.entries)].sort((a, b) => b.date.localeCompare(a.date)) };
 }
 
 // ---------- the weekly summary ----------
@@ -1167,14 +1197,10 @@ export default {
         } else {
           const b = await body<{ id?: string; name: string; spending: boolean; category?: string | null; entries: { date: string; amount: number }[] }>();
           const name = line(b.name, 80);
-          const entries = (Array.isArray(b.entries) ? b.entries : []).slice(0, 500).filter(x => isDay(x?.date) && Math.abs(amountOf(x.amount)) > 0)
-            .map(x => ({ date: x.date.slice(0, 10), ...(timeIn(x.date) ? { time: timeIn(x.date) } : {}), amount: Math.abs(amountOf(x.amount)) }));
+          const entries = groupEntries(b.entries);
           if (!name || !entries.length || typeof b.spending !== 'boolean') no('A group needs a name, whether it was spent, and at least one payment.');
           const category = b.spending && b.category ? known(b.category, ANY_CATEGORY) : undefined, id = groups.find(g => g.id === b.id)?.id ?? randomHex(5);
-          const same = (a: { date: string; time?: string; amount: number }, c: typeof a) => a.date === c.date && Math.abs(a.amount - c.amount) < 0.01 && (!a.time || !c.time || a.time === c.time);
-          // an entry belongs to one group: taking it here removes it from any other (an emptied group goes away)
-          groups = groups.filter(g => g.id !== id).map(g => ({ ...g, entries: g.entries.filter(x => !entries.some(y => same(x, y))) })).filter(g => g.entries.length);
-          groups.push({ id, name, spending: b.spending, ...(category ? { category } : {}), entries } satisfies EntryGroup);
+          groups = withGroup(groups, { id, name, spending: b.spending, ...(category ? { category } : {}), entries });
         }
         return json({ ...await saveRules(from, { groups }), groups });
       }
@@ -1512,10 +1538,14 @@ export default {
         if (x.kind === undefined && x.id === undefined) { const symbol = line(x.symbol, 20).toUpperCase(), old = (await getKv(env, 'holdings', EMPTY.holdings())).holdings.find(y => kindOf(y) === 'share' && y.symbol === symbol); x.kind = 'share'; if (old) x.id = holdingId(old); }
         return json(await saveHolding(from, x));
       }
+      if (route === 'GET /api/holdings/payments') return json(await payments(from));
       if (route === 'DELETE /api/holdings') {
         const h = await getKv(env, 'holdings', EMPTY.holdings()), id = url.searchParams.get('id') ?? url.searchParams.get('symbol') ?? '';
-        h.holdings = h.holdings.filter(x => holdingId(x) !== id && !(url.searchParams.has('symbol') && kindOf(x) === 'share' && x.symbol === id)); h.prices = usedPrices(h.holdings, h.prices);
-        await save(from, { holdings: h });
+        const gone = (x: Holding) => holdingId(x) === id || (url.searchParams.has('symbol') && kindOf(x) === 'share' && x.symbol === id), groups = state.rules.groups ?? [], at = h.holdings.filter(gone).map(x => boughtGroup(holdingId(x)));
+        h.holdings = h.holdings.filter(x => !gone(x)); h.prices = usedPrices(h.holdings, h.prices);
+        // what bought it still wasn't spent: its payments stay together, as a group like any other
+        if (groups.some(g => at.includes(g.id))) await saveRules(from, { groups: groups.map(g => (at.includes(g.id) ? { ...g, id: randomHex(5) } : g)) }, { holdings: h });
+        else await save(from, { holdings: h });
         return json({ ok: true, ...h });
       }
 

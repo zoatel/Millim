@@ -31,7 +31,7 @@ async function start(o: Parameters<typeof startServer>[0] & { cards?: boolean; a
   if (o.cards !== false) await post('config', CARDS);
   return { s, get, post, sms };
 }
-const SCREENS = ['summary', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'card', 'card/purchases', 'household/deposits', 'entries', 'config', 'settings', 'close/inputs', 'report', 'copy', 'update'];
+const SCREENS = ['summary', 'history', 'review', 'people', 'places', 'subscriptions', 'budgets', 'weekly', 'groups', 'card', 'card/purchases', 'household/deposits', 'holdings/payments', 'entries', 'config', 'settings', 'close/inputs', 'report', 'copy', 'update'];
 const screens = async (s: Server) => { for (const p of SCREENS) { const r = await s.call('GET', p); assert.equal(r.status, 200, `${p}: ${JSON.stringify(r.j)}`); } };
 const quiet = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error; console.error = () => {}; try { return await f(); } finally { console.error = e; } };
 
@@ -335,6 +335,61 @@ test('a late message about a closed payment that was grouped as money moved is s
   assert.equal((await get('entries?month=2026-06')).entries.find((e: { amount: number }) => e.amount === 100).type, 'transfer');
   assert.equal((await sms(debit('100.00', 'TEST SHOP', '1100.00', { day: '2026-06-03' }))).title, 'Already in your history');
   await screens(s);
+});
+
+// ---------- what you hold, and the payments that bought it ----------
+
+test('a payment that bought something you hold stops being spending, only when you say so, and can be let go of', async () => {
+  const { s, get, post, sms } = await start();
+  await sms(debit('300.00', 'TEST JEWELLER', '1000.00')); await sms(debit('40.00', 'TEST CAFE', '960.00', { time: '08:45' })); await sms(sentOut('500.00', '09:10'));
+  const ring = { kind: 'other', name: 'Ring', price: 320, paid: 300 }, at = `${TODAY}T08:30`, spent = async () => (await get('summary')).spent, held = async () => (await get('summary')).investments.positions;
+  const before = await get('entries'), full = await spent();
+  const plain = (await post('holdings', ring)).id; assert.equal(await spent(), full); assert.ok(!('payments' in (await held())[0])); assert.deepEqual((await get('groups')).groups, []);   // nobody has to
+  await s.call('DELETE', `holdings?id=${plain}`);
+
+  const id = (await post('holdings', { ...ring, payments: [{ date: at, amount: 300 }] })).id;
+  assert.equal(await spent(), full - 300); assert.deepEqual((await held())[0].payments, [{ date: at, amount: 300 }]);
+  assert.deepEqual((await get('summary')).groups.map((g: { id: string; name: string; amount: number; spending: boolean }) => [g.id, g.name, g.amount, g.spending]), [[`bought:${id}`, 'Ring', 300, false]]);
+  assert.equal((await get('entries')).entries.find((e: { amount: number }) => e.amount === 300).type, 'transfer');
+  const list = (await get('holdings/payments')).payments; assert.deepEqual(list.map((x: { amount: number; holding?: string }) => [x.amount, x.holding]), [[500, undefined], [40, undefined], [300, id]]);
+
+  // changed without a word about payments: they stay, under its new name
+  await post('holdings', { ...ring, id, name: 'Wedding ring' }); assert.equal((await get('groups')).groups[0].name, 'Wedding ring'); assert.equal(await spent(), full - 300);
+  // a transfer that was asked about is answered by this; what one thing takes, another lets go of
+  assert.equal((await get('summary')).review, 2); await post('holdings', { ...ring, id, payments: [{ date: at, amount: 300 }, { date: `${TODAY}T09:10`, amount: 500 }] });
+  assert.equal((await get('summary')).review, 1); assert.equal(await spent(), full - 800);
+  const other = (await post('holdings', { kind: 'cash', symbol: 'EGP', shares: 500, payments: [{ date: `${TODAY}T09:10`, amount: 500 }] })).id;
+  assert.deepEqual((await held()).map((p: { payments: { amount: number }[] }) => p.payments.map(x => x.amount)), [[300], [500]]); assert.equal(await spent(), full - 800);
+
+  // a mistake changes nothing at all
+  for (const payments of [[{ date: 'x', amount: 1 }], [{ date: at }], [null], Array.from({ length: 51 }, () => ({ date: at, amount: 1 }))]) { const r = await s.call('POST', 'holdings', { ...ring, name: 'Lost', payments }); assert.equal(r.status, 400); assert.match(r.j.error, /payment/); }
+  assert.equal((await held()).length, 2);
+
+  // removed: its money still wasn't spent, and it's a group like any other, to undo in Activity
+  await s.call('DELETE', `holdings?id=${other}`); assert.equal(await spent(), full - 800);
+  const left = (await get('groups')).groups.find((g: { name: string }) => g.name === 'Cash'); assert.ok(left && !left.id.startsWith('bought:')); await s.call('DELETE', `groups?id=${left.id}`);
+  await post('holdings', { ...ring, id, payments: [] }); assert.equal(await spent(), full); assert.deepEqual(await get('entries'), before); assert.ok(!('payments' in (await held())[0]));
+  await screens(s);
+});
+
+test('what may have bought something: money that went out, also when you called it a transfer yourself', async () => {
+  const { get, post, sms } = await start(); await post('people', { label: 'Sister', as: 'own', match: ['SISTER TEST'] });
+  await sms(debit('300.00', 'TEST JEWELLER', '1000.00')); await sms(debit('40.00', 'TEST CAFE', '960.00', { time: '08:45' })); await sms(paidIn('70.00', 'SOMEONE TEST')); await sms(paidIn('80.00', 'SISTER TEST', TODAY, '09:05')); await sms(sentOut('500.00', '09:10'));
+  await post('review', { date: `${TODAY}T08:30`, amount: 300, category: 'Transfer', type: 'transfer' }); await post('groups', { name: 'Trip', spending: true, entries: [{ date: `${TODAY}T08:45`, amount: 40 }] });
+  const list = (await get('holdings/payments')).payments; assert.deepEqual(list.map((x: { amount: number; group?: string }) => [x.amount, x.group]), [[500, undefined], [40, 'Trip'], [300, undefined]]);   // not the fee of 0.50, nor what came in
+});
+
+test('a payment of a closed month that bought something: the month and the usual month follow, before and after closing', async () => {
+  const june = async (get: (p: string) => Promise<any>) => [(await get('history')).months.find((m: { month: string }) => m.month === '2026-06').spent, (await get('summary')).typical];
+  for (const first of [true, false]) {
+    const { s, get, post } = await start({ cards: false }); await post('config', { accounts: [{ id: 'current', numbers: ['1111'] }] });
+    const buy = () => post('holdings', { kind: 'other', name: 'Ring', price: 100, payments: [{ date: '2026-06-03', amount: 100 }] }), close = async () => post('close/commit', await plan(get, { '2026-06': JUNE }));
+    if (first) { await buy(); await close(); } else { await close(); assert.deepEqual(await june(get), [150, 150]); await buy(); }
+    assert.deepEqual(await june(get), [50, 50]);
+    const [p] = (await get('summary')).investments.positions; assert.equal((await get('holdings/payments')).payments.find((x: { amount: number }) => x.amount === 100).holding, p.id);
+    await post('holdings', { id: p.id, kind: 'other', name: 'Ring', payments: [] }); assert.deepEqual(await june(get), [150, 150]);
+    await screens(s);
+  }
 });
 
 test('closing: only from the latest months, all of it or nothing, and writing only what changed', async () => {

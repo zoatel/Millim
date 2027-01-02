@@ -1,6 +1,6 @@
 // API client. The token is pasted once and kept in this browser only (localStorage).
 import type { NextBill, Plan } from '../../src/ledger/installments.ts';
-import type { Position } from '../../src/assets/holdings.ts';
+import type { PaidWith, Position } from '../../src/assets/holdings.ts';
 import { cairoToday } from './format.ts';
 const KEY = 'millim.token';
 export const getToken = () => localStorage.getItem(KEY);
@@ -98,6 +98,8 @@ export interface Entry {
 }
 /** Transactions grouped for one reason; always kept out of the month's spending. */
 export interface EntryGroup { id: string; name: string; spending: boolean; category?: string; entries: { date: string; time?: string; amount: number }[] }
+/** What may have bought something you hold. `group`: what it's part of already; `holding`: the id of what it bought. */
+export interface Payment extends PaidWith { merchant: string; category: string; group?: string; holding?: string }
 export interface MonthGroup { id: string; name: string; amount: number; count: number; spending: boolean }
 export interface PlaceRule { label: string; match: string[]; category?: string; patterns?: string[]; exact?: boolean; amount?: number; by?: 'ai'; maybe?: string[]; named?: number; was?: string }
 export interface Place { name: string; category: string; count: number; spent: number; last: string; names: string[]; raw: string[]; rule: PlaceRule | null; own?: boolean }

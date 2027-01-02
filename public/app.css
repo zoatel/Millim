@@ -307,7 +307,7 @@ button.set-row:active, a.set-row:active { background: var(--raised); }
 .btn.wide { width: 100%; margin-top: 8px; }
 .tied { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 4px; }
 .tied .tx-main { min-width: 0; }
-.pick-list .tx { min-height: 48px; }
+.pick-list .tx { min-height: 48px; } .pick-list .tx:disabled { opacity: .5; cursor: default; }
 
 /* budgets */
 

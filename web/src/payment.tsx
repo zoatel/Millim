@@ -1,5 +1,6 @@
 // One payment's sheet: what it is, its category and name, and the few rare things under More. The same from every screen.
 import { useState } from 'preact/hooks';
+import { boughtBy } from '../../src/assets/holdings.ts';
 import { idOf, owedBy } from '../../src/config.ts';
 import { api, type People } from './api.ts';
 import { about, canBeAll, choicesFor, clock, isAll, isAsked, isForeign, refresh, saveChange, sayWithUndo, useBefore, type Entry } from './change.ts';
@@ -63,7 +64,7 @@ function EditPayment({ entry: e, fee, onClose, onTrack, onGroup }: { entry: Entr
   const save = () => run(() => saveChange(e, { category: to, label, oneOff, all }, before.current), 'Saved');
   const undoAll = () => run(async () => { await api('review', { body: { date: e.date, amount: Math.abs(e.amount), remove: true } }); return undefined; }, 'Back to how it was');
   const canTrack = e.type === 'expense' && !e.group && e.amount > 0 && !isForeign(e), canSplit = canTrack && e.account === idOf('credit') && e.amount >= 300 && !['fee', 'inferred'].includes(e.source) && e.category !== 'Bank Fees';
-  const note = about(e);
+  const note = about(e), bought = boughtBy(e.group);
 
   return (
     <Sheet title="Transaction" onClose={onClose} footer={changed ? <>
@@ -93,8 +94,9 @@ function EditPayment({ entry: e, fee, onClose, onTrack, onGroup }: { entry: Entr
       )}
       {e.group && (
         <div class="tied">
-          <span class="tx-main"><span class="name">Part of "<bdi>{e.groupName}</bdi>"</span><span class="sub">{e.type === 'transfer' ? 'Not spent' : 'A one-off'}: kept out of the month's spending</span></span>
-          <button class="btn sm" onClick={onGroup}>Edit group</button>
+          {bought ? <span class="tx-main"><span class="name">In your investments: <bdi>{e.groupName}</bdi></span><span class="sub">Not counted as spending</span></span>
+            : <span class="tx-main"><span class="name">Part of "<bdi>{e.groupName}</bdi>"</span><span class="sub">{e.type === 'transfer' ? 'Not spent' : 'A one-off'}: kept out of the month's spending</span></span>}
+          {bought ? <button class="btn sm" onClick={() => { onClose(); go(`/investments/${encodeURIComponent(bought)}`); }}>Open</button> : <button class="btn sm" onClick={onGroup}>Edit group</button>}
         </div>
       )}
       {(e.counterparty || (note && !isAsked(e)) || canTrack || e.fixBase) && <Fold title="More">

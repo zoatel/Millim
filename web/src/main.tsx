@@ -80,7 +80,7 @@ function App() {
     : base === '/budgets' ? <Budgets onChange={refreshCount} />
     : base === '/card' && hasCard() ? <Card key={k} start={arg && decodeURIComponent(arg)} />
     : base === '/subscriptions' ? <Subscriptions />
-    : base === '/investments' ? <Investments onChange={refreshCount} />
+    : base === '/investments' ? <Investments key={k} start={arg && decodeURIComponent(arg)} onChange={refreshCount} />
     : base === '/statements' ? <Statements onDone={refreshCount} />
     : <Overview go={go} />;
   const active = screens().find(n => n.path === base) ?? NAV[0];

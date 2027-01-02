@@ -23,6 +23,7 @@ behind it and no shared server: your data is in your account, and this project n
   who your friends and family are, and you confirm it once.
 - **Your credit card:** what to pay and by when, the next bill so far, and your installments.
 - **What you hold, and what it's worth today:** shares, gold, silver, dollars, crypto, funds and bank certificates.
+  Say which payment bought something, and it isn't counted as spending.
 - Also: budgets, subscriptions, and a widget for the Home Screen and the Lock Screen.
 
 ## Set it up

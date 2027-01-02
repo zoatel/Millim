@@ -5,6 +5,7 @@ import { ChevronRight, CreditCard, HandCoins, Landmark, TrendingUp, X } from 'lu
 import type { ComponentChildren } from 'preact';
 import { api, loaded, type Entry, type People, type PlaceList, type Summary } from '../api.ts';
 import { toMeet } from '../meet.tsx';
+import { boughtBy } from '../../../src/assets/holdings.ts';
 import { cap, config, hasCard, owedBy } from '../../../src/config.ts';
 import { cur, MINUS, MONTHS, money, shortDate, SHORT, signed, whole, dayShort, cairoToday } from '../format.ts';
 import { Amount, ask, EmptyLine, ErrorLine, Figure, Fold, Rows, Sheet, Skeleton, SkeletonRows, Tile, toast, useApi } from '../ui.tsx';
@@ -122,7 +123,7 @@ export function Overview({ go }: { go: (path: string) => void }) {
 
       {open === 'owed' && <OwedSheet s={s} onClose={() => setOpen(null)} />}
       {editing && <EditEntry entry={editing.entry} fee={editing.fee} onClose={() => setEditing(null)} />}
-      {open === 'counted' && <CountedSheet s={s} onClose={() => setOpen(null)} onGroup={group => setOpen({ group })} />}
+      {open === 'counted' && <CountedSheet s={s} onClose={() => setOpen(null)} onGroup={group => { const bought = boughtBy(group); if (bought) go(`/investments/${encodeURIComponent(bought)}`); else setOpen({ group }); }} />}
       {open && typeof open === 'object' && <EditGroup id={open.group} onClose={() => setOpen(null)} />}
     </div>
   );
@@ -142,7 +143,7 @@ function CountedSheet({ s, onClose, onGroup }: { s: Summary; onClose: () => void
   return (
     <Sheet title="What's counted" onClose={onClose}>
       {!!s.groups?.length && <div class="field"><span>Kept out by you</span>
-        <ul class="rows">{s.groups.map(g => <li key={g.id}><button class="tx" onClick={() => onGroup(g.id)}><span class="tx-main"><span class="name"><bdi class="t">{g.name}</bdi></span><span class="sub">{g.spending ? 'Spent, as a one-off' : 'Not spent'}</span></span><span class="num">{money(g.amount)}</span><ChevronRight size={16} aria-hidden="true" /></button></li>)}</ul></div>}
+        <ul class="rows">{s.groups.map(g => <li key={g.id}><button class="tx" onClick={() => onGroup(g.id)}><span class="tx-main"><span class="name"><bdi class="t">{g.name}</bdi></span><span class="sub">{boughtBy(g.id) ? 'An investment' : g.spending ? 'Spent, as a one-off' : 'Not spent'}</span></span><span class="num">{money(g.amount)}</span><ChevronRight size={16} aria-hidden="true" /></button></li>)}</ul></div>}
       <p>Everything you paid this month, minus what friends paid you back.{s.household.enabled ? ` Shared shopping that ${s.household.who} pay back isn't yours, so it's left out.` : ''}</p>
       <p class="hint">To keep something else out: in Activity, tap Select, choose it, then Group.</p>
     </Sheet>

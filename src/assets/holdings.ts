@@ -35,7 +35,7 @@ export type Prices = Record<string, Price>;
 /** What a shop pays for a gram, against the world price: typed by you on a day, instead of `SHOPS`, and kept as the world price moves. */
 export type Gaps = { [K in 'gold' | 'silver']?: { ratio: number; at: string } };
 /** `price` is for one (a share, a gram, a unit), in `currency`, or in yours when it doesn't say. The rest is in your currency. */
-export interface Position extends Holding { id: string; kind: Kind; cost?: number; price?: number; priceAt?: string; value?: number; pl?: number; plPct?: number; /** Priced by what shops pay: say where that's from. */ shops?: boolean }
+export interface Position extends Holding { id: string; kind: Kind; cost?: number; price?: number; priceAt?: string; value?: number; pl?: number; plPct?: number; /** Priced by what shops pay: say where that's from. */ shops?: boolean; /** The payments that bought it, when you said which. */ payments?: PaidWith[] }
 
 export const PURITIES: Record<'gold' | 'silver', number[]> = { gold: [24, 22, 21, 18], silver: [999, 925, 900, 800] };
 /** Grams in the ounce that gold and silver are priced by. */
@@ -51,6 +51,28 @@ export const COINS: Record<string, string> = {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 export const holdingId = (h: Holding) => h.id ?? h.symbol;
 export const kindOf = (h: Holding): Kind => h.kind ?? 'share';
+/** What it's called in a list: "Gold 21K", "US dollar", a share's symbol, or the name you gave it. */
+export function holdingName(h: Holding, home = cur()): string {
+  switch (kindOf(h)) {
+    case 'gold': return `Gold ${h.purity}K`;
+    case 'silver': return `Silver ${h.purity}`;
+    case 'cash': return h.symbol === home ? 'Cash' : CURRENCIES[h.symbol] ?? h.symbol;
+    case 'crypto': return COINS[h.symbol] ?? h.symbol;
+    case 'share': return h.symbol;
+    default: return h.name ?? '';
+  }
+}
+/**
+ * The payments that bought something are a group of its own (`EntryGroup`), whose id says what it is: so they aren't spending, in closed
+ * months too, and letting go of one puts it back. Linking is a choice: nothing needs it.
+ */
+const BOUGHT = 'bought:';
+export const boughtGroup = (holding: string) => `${BOUGHT}${holding}`;
+/** The id of what a group's payments bought, or '' for a group you made yourself. */
+export const boughtBy = (group?: string) => (group?.startsWith(BOUGHT) ? group.slice(BOUGHT.length) : '');
+/** A payment: its day, and its minute when that's known ("2026-07-04T18:20"), and how much. */
+export interface PaidWith { date: string; amount: number }
+
 const shareKey = (h: Holding) => `${h.market || config().prices.market}:${h.symbol}`;
 const fxKey = (currency: string | undefined, home: string) => (currency && currency !== home ? [`FX:${currency}`] : []);
 
