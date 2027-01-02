@@ -46,6 +46,9 @@
  *   GET  /api/config · POST /api/config { bank?, timeZone?, accounts? }   ← your bank, time zone and accounts (Settings → Accounts)
  *   GET  /api/settings · POST /api/settings { salary?, salaryParts?, salaryFrom?, oneOffThreshold? }    ← your money rules + the app's status
  *   POST /api/pair · GET /api/pair                        ← a one-time code to sign in another device { code, until } · is it still unused { open }
+ *   GET  /api/devices · DELETE ?id=…                      ← who is signed in { devices, shared } · sign one out (an id, "me", or "shared": API_TOKEN)
+ *   POST /api/devices/own { fresh? }                      ← a token of this device's own, if it uses the shared one (or `fresh`) { token? }
+ *   POST /api/devices/lost                                ← a phone was lost: only the device that asks stays signed in, and the shortcut's link stops
  *   GET  /api/health                                      (no auth)
  *
  *   GET  /api/setup                                       (no auth) how this install is signed in to: { password, token }
@@ -61,6 +64,7 @@ import { parseCib, splitSms } from '../src/parser/cib.ts';
 import { computeLive, missingDays, windowStart, type LiveState, type LiveResult, type WindowSms } from '../src/live/compute.ts';
 import { CURRENCIES, boughtBy, boughtGroup, gramPrice, holdingId, holdingName, keysOf, KINDS, kindOf, PURITIES, SHOPS, typedKey, usedPrices, valuePositions, type Gaps, type Holding, type Kind, type PaidWith, type Prices } from '../src/assets/holdings.ts';
 import { findQuestions, isKey, longestWord, MARKETS, priceQuestion, readFound, readPrices, SCANNER, SHOP_PRICES, shopRatio, type Row } from '../src/assets/quotes.ts';
+import { deviceName, type Device, type Devices } from '../src/devices.ts';
 import type { Entry } from '../src/ledger/build.ts';
 import { applyPlaces, bareName, nameLetters, norm, normExact, personFor, sameName, type EntryGroup, type Override, type PersonRule, type PlaceRule, type Rules } from '../src/ledger/rules.ts';
 import { computeStats, STATS_VERSION, type Stats } from '../src/live/stats.ts';
@@ -172,20 +176,68 @@ const bodyOf = (req: Request) => { let raw: Promise<string> | undefined; return 
 
 // ---------- signing in ----------
 
-/** Tokens made with the setup password or a QR code, one per device. Only their hashes are kept; past 50, the oldest goes. */
-interface Auth { tokens: { hash: string; at: string }[] }
-const MAX_TOKENS = 50, MIN_PASSWORD = 10;
+/**
+ * Tokens made with the setup password or a QR code, one per device. Only their hashes are kept; past 50, the oldest goes.
+ * `shared`: the API_TOKEN secret, which everything set up by hand uses. `stopped` is the hash of the one that was stopped, so
+ * another value of the secret works again.
+ */
+interface Auth { tokens: { hash: string; at: string; name?: string; seen?: string }[]; shared?: { seen?: string; stopped?: string } }
+const MAX_TOKENS = 50, MIN_PASSWORD = 10, SHARED = 'shared';
+const SEEN_MS = 60 * 60_000;   // "last used" is written once an hour at most
+const authOf = (env: Env) => patient(() => getKv<Auth>(env, 'auth', { tokens: [] }));
+/** The shared token's hash, while it works. */
+const sharedHash = async (env: Env, auth: Auth) => { const h = env.API_TOKEN ? await sha(env.API_TOKEN) : undefined; return h === auth.shared?.stopped ? undefined : h; };
+/** How a device is called in the API: the start of its hash, which opens nothing. */
+const deviceId = (hash: string) => hash.slice(0, 12);
 const sha = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, '0')).join('');
 /** Compared as hashes, so the time it takes says nothing about how much matched. */
 const same = async (a: string, b: string) => { const [x, y] = await Promise.all([sha(a), sha(b)]); let d = 0; for (let i = 0; i < x.length; i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i); return d === 0; };
 
-/** Throws when the database can't be asked: that isn't a wrong token, and the app would sign the device out. */
-async function signedIn(env: Env, req: Request): Promise<boolean> {
+/** Who is asking: a device's id, SHARED, or nobody. Throws when the database can't be asked: that isn't a wrong token, and the app would sign the device out. */
+async function signedIn(env: Env, req: Request): Promise<string | null> {
   const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
-  if (!token) return false;
-  if (env.API_TOKEN && await same(token, env.API_TOKEN)) return true;
-  const auth = await patient(() => getKv<Auth>(env, 'auth', { tokens: [] })), h = await sha(token);
-  return auth.tokens.some(t => t.hash === h);
+  if (!token) return null;
+  const [auth, hash] = await Promise.all([authOf(env), sha(token)]), shared = hash === await sharedHash(env, auth), mine = shared ? auth.shared : auth.tokens.find(t => t.hash === hash);
+  if (!shared && !mine) return null;
+  const now = Date.now(), before = new Date(now - SEEN_MS).toISOString();
+  if (!(mine?.seen && mine.seen > before)) await seen(env, shared ? null : hash, new Date(now).toISOString(), before, deviceName(req.headers.get('user-agent') ?? '')).catch(e => console.error(e));   // only a note: it stops nothing
+  return shared ? SHARED : deviceId(hash);
+}
+/** Written inside the database, like everything here: another device may be signing in or out. Requests at the same moment write it once. */
+async function seen(env: Env, hash: string | null, now: string, before: string, name?: string) {
+  await (hash === null
+    ? env.DB.prepare(`INSERT INTO kv (key, value) VALUES ('auth', json_patch('{"tokens":[]}', ?1)) ON CONFLICT(key) DO UPDATE SET value = json_patch(kv.value, ?1) WHERE coalesce(json_extract(kv.value, '$.shared.seen'), '') < ?2`)
+      .bind(JSON.stringify({ shared: { seen: now } }), before)
+    : env.DB.prepare(`UPDATE kv SET value = json_set(value, '$.tokens', (SELECT json_group_array(json(CASE WHEN json_extract(t.value, '$.hash') = ?1 THEN json_patch(json_patch(?2, t.value), ?3) ELSE t.value END)) FROM json_each(kv.value, '$.tokens') AS t))
+      WHERE key = 'auth' AND EXISTS (SELECT 1 FROM json_each(kv.value, '$.tokens') AS t WHERE json_extract(t.value, '$.hash') = ?1 AND coalesce(json_extract(t.value, '$.seen'), '') < ?4)`)
+      .bind(hash, JSON.stringify(name ? { name } : {}), JSON.stringify({ seen: now }), before)).run();   // a name it already has stays
+}
+
+/** Keeps the devices whose id is (or isn't) this one. */
+const keepDevices = (env: Env, id: string, is: '=' | '<>') => env.DB.prepare(`UPDATE kv SET updated_at = CURRENT_TIMESTAMP, value = json_set(value, '$.tokens', (SELECT json_group_array(json(t.value)) FROM json_each(kv.value, '$.tokens') AS t WHERE substr(json_extract(t.value, '$.hash'), 1, 12) ${is} ?)) WHERE key = 'auth'`).bind(id);
+/** A QR code that wasn't used yet would let a device back in. */
+const dropPairs = (env: Env) => env.DB.prepare("DELETE FROM kv WHERE key >= 'pair:' AND key < 'pair;'");
+const stopShared = async (env: Env) => env.DB.prepare(`INSERT INTO kv (key, value) VALUES ('auth', json_patch('{"tokens":[]}', ?1)) ON CONFLICT(key) DO UPDATE SET updated_at = CURRENT_TIMESTAMP, value = json_patch(kv.value, ?1)`)
+  .bind(JSON.stringify({ shared: { stopped: await sha(env.API_TOKEN ?? '') } }));
+
+async function devices(env: Env, me: string): Promise<Devices> {
+  const auth = await authOf(env), at = (t?: string) => (t ? cairo(new Date(t)).slice(0, 16) : undefined), last = (d: Device) => d.seen ?? d.at;
+  return {
+    devices: auth.tokens.map(t => ({ id: deviceId(t.hash), name: t.name, at: at(t.at)!, seen: at(t.seen), ...(deviceId(t.hash) === me ? { here: true as const } : {}) }))
+      .sort((a, b) => Number(!!b.here) - Number(!!a.here) || last(b).localeCompare(last(a))),
+    shared: await sharedHash(env, auth) ? { seen: at(auth.shared?.seen), ...(me === SHARED ? { here: true as const } : {}) } : null,
+    password: !!env.SETUP_PASSWORD,
+  };
+}
+/** One that's gone already is signed out too. Signing out yourself leaves the QR code: it may be for your next device. */
+async function signOut(env: Env, me: string, id: string) {
+  if (id === SHARED && me === SHARED) no('This device uses the shared token itself. Reload Millim, then try again.', 409);
+  await env.DB.batch(id === 'me' ? [keepDevices(env, me, '<>')] : [id === SHARED ? await stopShared(env) : keepDevices(env, id, '<>'), dropPairs(env)]);
+}
+/** A lost phone has its app, its widget and its shortcut: all of them stop, whatever they were signed in with. */
+async function onlyThis(env: Env, me: string) {
+  if (me === SHARED) no('This device needs a token of its own first. Reload Millim, then try again.', 409);
+  await env.DB.batch([keepDevices(env, me, '='), dropPairs(env), ...(env.API_TOKEN ? [await stopShared(env)] : []), env.DB.prepare("DELETE FROM kv WHERE key = 'phone'")]);
 }
 
 /** The key in the shortcut's private link. It isn't a token: it opens POST /api/sms/<key> only. Kept as it is, so the app can show the link again. */
@@ -206,7 +258,7 @@ async function phoneKey(env: Env, fresh: boolean): Promise<string> {
  * a hundred at once are still a hundred.
  */
 const TRIES = 5, TRIES_ALL = 50, LOCK_MS = 15 * 60_000;
-async function signInWithPassword(env: Env, password: string, address: string): Promise<Response> {
+async function signInWithPassword(env: Env, password: string, address: string, agent: string): Promise<Response> {
   if (!env.SETUP_PASSWORD) return json({ error: 'This Millim has no setup password. Add a secret called SETUP_PASSWORD to its Worker in Cloudflare.' }, 400);
   if (env.SETUP_PASSWORD.length < MIN_PASSWORD) return json({ error: `The setup password is too short: change SETUP_PASSWORD in Cloudflare to at least ${MIN_PASSWORD} characters.` }, 400);
   // an IPv6 home has a whole network of addresses: it counts as one
@@ -220,16 +272,16 @@ async function signInWithPassword(env: Env, password: string, address: string): 
   if (over([...a.results, ...b.results], 1)) return locked;
   if (!await same(password, env.SETUP_PASSWORD)) return json({ error: "That isn't the password you chose when you made your Millim." }, 403);
   await env.DB.prepare('DELETE FROM kv WHERE key = ?').bind(mine).run();
-  return json({ token: await newToken(env) });
+  return json({ token: await newToken(env, agent) });
 }
 
 const randomHex = (bytes: number) => [...crypto.getRandomValues(new Uint8Array(bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
 /** Added inside the database, so two devices signing in at once are both signed in. */
-async function newToken(env: Env): Promise<string> {
-  const token = randomHex(32);
+async function newToken(env: Env, agent: string): Promise<string> {
+  const token = randomHex(32), now = new Date().toISOString();
   await env.DB.prepare(`INSERT INTO kv (key, value) VALUES ('auth', json_object('tokens', json_array(json(?1)))) ON CONFLICT(key) DO UPDATE SET updated_at = CURRENT_TIMESTAMP,
-    value = json_object('tokens', json_insert((SELECT json_group_array(json(t.value)) FROM json_each(kv.value, '$.tokens') AS t WHERE t.key > json_array_length(kv.value, '$.tokens') - ?2), '$[#]', json(?1)))`)
-    .bind(JSON.stringify({ hash: await sha(token), at: new Date().toISOString() }), MAX_TOKENS).run();
+    value = json_set(kv.value, '$.tokens', json_insert((SELECT json_group_array(json(t.value)) FROM json_each(kv.value, '$.tokens') AS t WHERE t.key > json_array_length(kv.value, '$.tokens') - ?2), '$[#]', json(?1)))`)
+    .bind(JSON.stringify({ hash: await sha(token), at: now, name: deviceName(agent), seen: now } satisfies Auth['tokens'][number]), MAX_TOKENS).run();
   return token;
 }
 
@@ -240,14 +292,14 @@ async function newToken(env: Env): Promise<string> {
 const PAIR_MS = 10 * 60_000;
 async function newPair(env: Env): Promise<{ code: string; until: number }> {
   const code = randomHex(16), until = Date.now() + PAIR_MS;
-  await env.DB.batch([env.DB.prepare("DELETE FROM kv WHERE key >= 'pair:' AND key < 'pair;'"), put(env, `pair:${await sha(code)}`, until)]);
+  await env.DB.batch([dropPairs(env), put(env, `pair:${await sha(code)}`, until)]);
   return { code, until };
 }
-async function signInWithCode(env: Env, code: string): Promise<Response> {
+async function signInWithCode(env: Env, code: string, agent: string): Promise<Response> {
   // taken out as it's read, so that two devices can't use the same code
   const row = await env.DB.prepare('DELETE FROM kv WHERE key = ? RETURNING value').bind(`pair:${await sha(code)}`).first<{ value: string }>();
   if (!row || Number(row.value) < Date.now()) return json({ error: 'This code was already used, or is more than 10 minutes old. Sign in here, or make a new code.' }, 403);
-  return json({ token: await newToken(env) });
+  return json({ token: await newToken(env, agent) });
 }
 
 // ---------- data access ----------
@@ -308,7 +360,7 @@ async function save(from: Start, values: { state?: LiveState; config?: AppConfig
 }
 
 // Bump when a kept shape changes, or when Millim learns new places: a deploy then never shows an old answer.
-const CACHE_VERSION = 17;
+const CACHE_VERSION = 18;
 /**
  * A worked-out answer, kept as text until something it depends on changes (its key holds the count it was made at).
  * If something changed while it was being worked out, it's given but not kept.
@@ -476,7 +528,7 @@ async function history(from: Start) {
     categories: Object.fromEntries(Object.entries(m.categories).map(([k, v]) => [k, r2(v)])),
   }));
   const gap = missingDays(state), partly = (m: string) => !!state.incomplete?.includes(m) || (!!gap && gap.from.slice(0, 7) <= m && gap.to.slice(0, 7) >= m);
-  return { updatedAt: cairo(), typical: stats.typical, average: stats.average, usual: stats.categories, months: list.map(m => (partly(m.month) ? { ...m, incomplete: true } : m)) };
+  return { updatedAt: cairo(), typical: stats.typical, average: stats.average, usual: stats.categories, usualFrom: stats.from, usualTo: stats.to, months: list.map(m => (partly(m.month) ? { ...m, incomplete: true } : m)) };
 }
 
 // ---------- people ----------
@@ -1076,14 +1128,14 @@ export default {
       return new Response(code, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } });
     }
     if (!url.pathname.startsWith('/api/')) return new Response('Not found', { status: 404 });
-    const body = bodyOf(req);
-    if (route === 'GET /api/setup') return json({ password: !!env.SETUP_PASSWORD, token: !!env.API_TOKEN });
+    const body = bodyOf(req), agent = req.headers.get('user-agent') ?? '', away = (e: unknown) => (console.error(e), json({ error: "Millim's database isn't answering right now. Try again in a minute." }, 503));
+    if (route === 'GET /api/setup') try { return json({ password: !!env.SETUP_PASSWORD, token: !!env.API_TOKEN && !!await sharedHash(env, await authOf(env)) }); } catch (e) { return away(e); }
     if (route === 'POST /api/setup') try {
       // a page on another site can't use up the tries of whoever opens it
       if ((req.headers.get('origin') ?? url.origin) !== url.origin || Number(req.headers.get('content-length') ?? 0) > 5000) no('Sign in from Millim itself.', 403);
       const b = await body<{ password?: unknown; code?: unknown }>();
-      return b.code ? await signInWithCode(env, String(b.code)) : await signInWithPassword(env, String(b.password ?? ''), req.headers.get('cf-connecting-ip') ?? '');
-    } catch (e) { return e instanceof Refused ? failed(e) : (console.error(e), json({ error: "Millim's database isn't answering right now. Try again in a minute." }, 503)); }
+      return b.code ? await signInWithCode(env, String(b.code), agent) : await signInWithPassword(env, String(b.password ?? ''), req.headers.get('cf-connecting-ip') ?? '', agent);
+    } catch (e) { return e instanceof Refused ? failed(e) : away(e); }
 
     if (/^\/api\/sms(\/|$)/.test(url.pathname)) try {
       const key = url.pathname.match(/^\/api\/sms\/([0-9a-f]{40})$/)?.[1];
@@ -1103,13 +1155,19 @@ export default {
       return smsReply({ error: 'not saved', notify: { title: "This message wasn't saved", body: "Millim's database didn't answer. If you paid something, it will come up in Review after your next bank message." } }, 503);
     }
 
-    try { if (!await signedIn(env, req)) return json({ error: 'unauthorized' }, 401); }
-    catch (e) { console.error(e); return json({ error: "Millim's database isn't answering right now. Try again in a minute." }, 503); }   // not 401: the app signs out on that
+    let me: string;
+    try { const who = await signedIn(env, req); if (!who) return json({ error: 'unauthorized' }, 401); me = who; }
+    catch (e) { return away(e); }   // not 401: the app signs out on that
     // when something else was saved in the meantime, the whole request is done again on top of it
     for (let go = 1; ; go++) try {
       const from = startFrom(env, await read(env, START)), { state } = from;
       if (route === 'POST /api/pair') return json(await newPair(env));
       if (route === 'GET /api/pair') return json({ open: !!(await read(env, "SELECT value FROM kv WHERE key >= 'pair:' AND key < 'pair;' AND CAST(value AS INTEGER) > ?", Date.now())).length });
+
+      if (route === 'GET /api/devices') return json(await devices(env, me));
+      if (route === 'DELETE /api/devices') { await signOut(env, me, url.searchParams.get('id') ?? no('Say which device.')); return json({ ok: true }); }
+      if (route === 'POST /api/devices/own') return json(me === SHARED || (await body<{ fresh?: unknown }>()).fresh ? { token: await newToken(env, agent) } : {});
+      if (route === 'POST /api/devices/lost') { await onlyThis(env, me); return json({ ok: true }); }
 
       if (route === 'GET /api/phone' || route === 'POST /api/phone') return json({ link: `${url.origin}/api/sms/${await phoneKey(env, route === 'POST /api/phone')}` });
 

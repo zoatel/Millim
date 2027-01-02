@@ -2,11 +2,11 @@
 import type { NextBill, Plan } from '../../src/ledger/installments.ts';
 import type { PaidWith, Position } from '../../src/assets/holdings.ts';
 import { cairoToday } from './format.ts';
-const KEY = 'millim.token';
+const KEY = 'millim.token', OWN = 'millim.own';   // own: the token is this device's alone
 export const getToken = () => localStorage.getItem(KEY);
-export const setToken = (t: string) => localStorage.setItem(KEY, t.replace(/^Bearer\s+/i, '').trim());
-/** Signing out: nothing about your money stays on this device. */
-export const clearToken = () => { for (const k of [KEY, LAST, 'millim.config', 'millim.setup', 'millim.setup.files']) localStorage.removeItem(k); };
+export const setToken = (t: string) => { localStorage.setItem(KEY, t.replace(/^Bearer\s+/i, '').trim()); localStorage.removeItem(OWN); };
+/** Nothing about your money stays on this device. */
+export const clearToken = () => { for (const k of [KEY, OWN, LAST, 'millim.config', 'millim.setup', 'millim.setup.files']) localStorage.removeItem(k); };
 
 /** The message is a sentence that can be shown as it is. `status`: 0 when no answer came. `late`: nobody knows whether it was saved. */
 export class ApiError extends Error {
@@ -82,6 +82,27 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
   return data;
 }
 
+/**
+ * A token of this device's own. An install set up by hand gives every device the same one, and then none of them could be signed
+ * out alone. Asked for once; if it can't be had now, the next start asks again. `fresh`: a new one in any case.
+ */
+export async function ownToken(fresh = false) {
+  const done = () => !fresh && !!localStorage.getItem(OWN);
+  const get = async () => {
+    const old = getToken(); if (!old || done()) return;
+    const { token } = await request<{ token?: string }>('devices/own', { body: { fresh } });
+    if (getToken() !== old) return;   // signed out, or in again, meanwhile
+    if (token) setToken(token);
+    localStorage.setItem(OWN, '1');
+  };
+  if (!done()) await (navigator.locks?.request(OWN, get) ?? get());   // two windows opened together ask once
+}
+/** The server forgets this device too. Without a connection it's only signed out here, and another device can do the rest. */
+export async function signOut() {
+  await Promise.race([request('devices?id=me', { method: 'DELETE' }).catch(() => {}), new Promise(r => setTimeout(r, 4000))]);
+  clearToken(); location.reload();
+}
+
 /** Ask the server whether a token works (used by the sign-in screen). Throws when nobody can say. */
 export async function checkToken(t: string): Promise<boolean> {
   const res = await fetch('/api/summary', { headers: { Authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(READ) });
@@ -132,7 +153,7 @@ export interface CardData {
   statement?: NonNullable<Summary['accounts']['credit']['statement']>; plans: CardPlan[]; check?: { month: string; difference: number }; next: NextBill;
 }
 export interface MonthRow { incomplete?: boolean; month: string; spent: number; oneOff: number; grouped?: number; household: number; income: Record<string, number>; categories: Record<string, number> }
-export interface History { updatedAt: string; typical: number; average: number; usual: Record<string, number>; months: MonthRow[] }
+export interface History { updatedAt: string; typical: number; average: number; usual: Record<string, number>; /** the months it's worked out from */ usualFrom?: string; usualTo?: string; months: MonthRow[] }
 export interface NameStats { name: string; in: number; inCount: number; out: number; outCount: number; last: string }
 export type Relation = 'friend' | 'family' | 'wallet' | 'own' | 'other';
 export interface Person extends NameStats { label: string; as: Relation; match: string[]; tags: string[]; category?: string; names: NameStats[] }

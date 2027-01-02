@@ -14,6 +14,7 @@ export function History({ go }: { go: (path: string) => void }) {
   const current = months.length - 1;
   const income = (m: MonthRow) => Object.values(m.income).reduce((t, v) => t + v, 0);
   const leftOf = (m: MonthRow) => Math.round(income(m) - m.spent - (m.grouped ?? 0));   // grouped one-offs were still money spent
+  const mon = (ym: string) => MON[+ym.slice(5, 7) - 1], over = h.usualFrom && h.usualTo ? (h.usualFrom === h.usualTo ? mon(h.usualTo) : `${mon(h.usualFrom)} to ${mon(h.usualTo)}`) : '';   // the months it's worked out from
   const going = months[current].month === cairoToday().slice(0, 7);
 
   return (
@@ -22,7 +23,7 @@ export function History({ go }: { go: (path: string) => void }) {
 
       <section class="card">
         {h.typical > 0 ? <><p class="label">Your usual month</p><Figure value={h.typical} unit={cur()} />
-          <p class="status">{whole(h.average) === whole(h.typical) ? 'No one-offs so far.' : <>Without one-offs. With them, <span class="num">{whole(h.average)}</span>.</>}</p></>
+          <p class="status">{over ? `${over}, without one-offs.` : 'Without one-offs.'}{whole(h.average) !== whole(h.typical) && <> With them, <span class="num">{whole(h.average)}</span>.</>}</p></>
           : <p class="hint">Add a statement to see your usual month.</p>}
         <Bars labels={months.map(m => (months.length <= 18 ? MON[+m.month.slice(5, 7) - 1] : m.month.endsWith('-01') ? m.month.slice(0, 4) : ''))} values={months.map(m => Math.round(m.spent))} titles={months.map(m => monthName(m.month))} now={going ? current : undefined} usual={h.typical > 0 ? h.typical : undefined} />
       </section>

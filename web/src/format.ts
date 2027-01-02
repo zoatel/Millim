@@ -41,6 +41,8 @@ export function dayShort(day: string, today: string) {
 }
 /** The same inside a sentence: today, yesterday, on Wed, on Nov 25. */
 export const onDay = (day: string, today: string) => { const d = dayShort(day, today); return d.endsWith('day') ? d.toLowerCase() : `on ${d}`; };
+/** With its time: "today 14:05", "Wed 09:10", "Nov 25 18:00". */
+export const when = (at: string) => `${dayShort(at.slice(0, 10), cairoToday()).replace(/^(Today|Yesterday)/, w => w.toLowerCase())}${time(at) ? ` ${time(at)}` : ''}`;
 /** True on a phone-sized screen. */
 export const isPhone = () => matchMedia('(max-width: 760px)').matches;
 /** Notes from the server carry machine dates ("2026-11-25 08:07"): show them the way the rest of the app does. */

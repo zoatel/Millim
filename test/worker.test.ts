@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setClock, startServer, type Server } from './server.ts';
 import { isPrivateKey, PARTS, pieces, readCopy, writeCopy, type Copy } from '../src/backup.ts';
+import { deviceName } from '../src/devices.ts';
 import { freeze } from '../src/close/freeze.ts';
 import type { DebitTxn } from '../src/statements/cibDebit.ts';
 
@@ -284,6 +285,82 @@ test('the QR code signs in one device, once; the phone link delivers messages an
   assert.notEqual((await post('phone')).link, a.link); assert.match((await s.call('POST', `sms/${key}`, {}, anon)).j.title, /no longer works/);
 });
 
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', CHROME = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+/** Requests as a browser sends them, with its name. */
+const browser = (s: Awaited<ReturnType<typeof startServer>>, agent: string, token = '') => async (method: string, path: string, body?: unknown) => {
+  const r = await s.fetch(new Request(`http://millim.test/api/${path}`, { method, headers: { 'user-agent': agent, ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+  return { status: r.status, j: await r.json() as any };
+};
+
+test('signed-in devices: who they are and when they were used, and signing out only one of them', async () => {
+  const { s } = await start({ password: PASSWORD }), signIn = async (agent: string) => (await browser(s, agent)('POST', 'setup', { password: PASSWORD })).j.token as string;
+  const phone = await signIn(IPHONE); setClock(`${TODAY}T10:20:00Z`); const laptop = await signIn(CHROME), at = browser(s, CHROME, laptop), on = browser(s, IPHONE, phone);
+  const list = async () => (await at('GET', 'devices')).j, writes = () => s.sql("SELECT value FROM kv WHERE key = 'auth'")[0].value;
+  const first = await list(); assert.deepEqual(first.devices.map((d: any) => [d.name, d.here, d.at, d.seen]), [['Chrome on Linux', true, `${TODAY}T13:20`, `${TODAY}T13:20`], ['iPhone', undefined, `${TODAY}T13:00`, `${TODAY}T13:00`]]);
+  const text = JSON.stringify(first); assert.ok(!text.includes(phone) && !/[0-9a-f]{13}/.test(text), 'neither a token nor its hash is sent');
+  // "last used" moves at most once an hour, and a shortcut or widget with the same token doesn't rename its phone
+  const before = writes(); setClock(`${TODAY}T10:40:00Z`); await on('GET', 'config'); assert.equal(writes(), before);
+  setClock(`${TODAY}T11:30:00Z`); await Promise.all([1, 2, 3].map(() => browser(s, 'Scriptable/1.7 CFNetwork/3826 Darwin/24.0', phone)('GET', 'summary')));
+  assert.deepEqual((await list()).devices.map((d: any) => [d.name, d.seen]), [['Chrome on Linux', `${TODAY}T14:30`], ['iPhone', `${TODAY}T14:30`]]);
+  // a device from before this version has no name yet: it gets one the next time it's used
+  s.sql("UPDATE kv SET value = json_remove(value, '$.tokens[0].name', '$.tokens[0].seen') WHERE key = 'auth'"); assert.equal((await list()).devices[1].name, undefined);
+  await on('GET', 'config'); assert.equal((await list()).devices[1].name, 'iPhone');
+  // signing one out, while others sign in and are used
+  const money = s.sql("SELECT value FROM kv WHERE key = 'count:all'")[0]?.value, id = (await list()).devices[1].id, { code } = (await on('POST', 'pair', {})).j;
+  const [out, tablet] = await Promise.all([at('DELETE', `devices?id=${id}`), signIn(IPHONE), at('GET', 'config')]); assert.equal(out.status, 200);
+  for (const [m, p] of [['GET', 'summary'], ['GET', 'devices'], ['POST', 'sms'], ['POST', 'pair'], ['POST', 'devices/own'], ['POST', 'devices/lost'], ['DELETE', 'devices?id=me']]) assert.equal((await on(m, p, m === 'POST' ? {} : undefined)).status, 401, `${m} ${p}`);
+  assert.equal((await browser(s, IPHONE)('POST', 'setup', { code })).status, 403, 'a QR code it made is no way back in');
+  assert.equal((await browser(s, IPHONE, tablet)('GET', 'config')).status, 200); assert.equal((await list()).devices.length, 2);
+  assert.equal((await at('DELETE', `devices?id=${id}`)).status, 200); assert.equal((await at('DELETE', 'devices')).status, 400); assert.equal((await list()).devices.length, 2);
+  assert.equal(s.sql("SELECT value FROM kv WHERE key = 'count:all'")[0]?.value, money, 'nothing about the money moved');
+  // signing out yourself: the code you made for your next device still works
+  const next = (await at('POST', 'pair', {})).j.code; assert.equal((await at('DELETE', 'devices?id=me')).status, 200); assert.equal((await at('GET', 'config')).status, 401);
+  assert.equal((await browser(s, IPHONE)('POST', 'setup', { code: next })).status, 200);
+});
+
+test('a lost phone: everything on it stops, whatever it was signed in with, and only the device that asks stays', async () => {
+  const { s, get } = await start(), anon = { token: '' }, text = debit('40.00', 'TEST CAFE', '960.00'), link = (await get('phone')).link.split('/api/')[1];
+  const shared = browser(s, CHROME, s.token); assert.equal((await get('devices')).shared.here, true);
+  for (const [m, p] of [['DELETE', 'devices?id=shared'], ['POST', 'devices/lost']]) { const r = await shared(m, p, m === 'POST' ? {} : undefined); assert.equal(r.status, 409); assert.match(r.j.error, /Reload Millim/); }
+  // the app takes a token of its own, once; the shared one goes on for the shortcut and the widget
+  const laptop = (await shared('POST', 'devices/own', {})).j.token, at = browser(s, CHROME, laptop); assert.match(laptop, /^[0-9a-f]{64}$/); assert.deepEqual((await at('POST', 'devices/own', {})).j, {});
+  const phone = (await browser(s, IPHONE, s.token)('POST', 'devices/own', {})).j.token, { code } = (await at('POST', 'pair', {})).j;
+  const was = (await at('GET', 'devices')).j; assert.deepEqual([was.devices.map((d: any) => d.name), was.shared], [['Chrome on Linux', 'iPhone'], { seen: `${TODAY}T13:00` }]);
+  assert.deepEqual((await s.call('GET', 'setup', undefined, anon)).j, { password: false, token: true });
+  const fresh = (await at('POST', 'devices/own', { fresh: true })).j.token; assert.notEqual(fresh, laptop);   // a widget may have been given the laptop's
+  assert.equal((await browser(s, CHROME, fresh)('POST', 'devices/lost', {})).status, 200);
+  for (const t of [s.token, phone, laptop]) { assert.equal((await s.call('GET', 'summary', undefined, { token: t })).status, 401); const r = await s.call('POST', 'sms', { text }, { token: t }); assert.equal(r.status, 401); assert.match(r.j.message, /wasn't saved\n.*set the shortcut up again/); }
+  assert.match((await s.call('POST', link, { text }, anon)).j.title, /no longer works/); assert.equal((await s.call('POST', 'setup', { code }, anon)).status, 403);
+  const mine = browser(s, CHROME, fresh), now = (await mine('GET', 'devices')).j; assert.deepEqual([now.devices.length, now.devices[0].here, now.shared, now.password], [1, true, null, false]);
+  assert.equal((await s.call('GET', 'setup', undefined, anon)).j.token, false, 'the sign-in screen doesn\'t ask for a token that no longer works');
+  // the new phone: a new link, and it delivers
+  const again = (await mine('GET', 'phone')).j.link.split('/api/')[1]; assert.notEqual(again, link); assert.match((await s.call('POST', again, { text }, anon)).j.title, /Spent|40/);
+  const next = (await mine('POST', 'pair', {})).j.code; assert.equal((await browser(s, IPHONE)('POST', 'setup', { code: next })).status, 200); assert.equal((await mine('GET', 'devices')).j.devices.length, 2);
+  // another device signing in doesn't bring the stopped token back; another value of the secret works
+  assert.equal((await s.call('GET', 'summary')).status, 401);
+  s.sql("UPDATE kv SET value = json_set(value, '$.shared.stopped', 'the hash of an older one') WHERE key = 'auth'"); assert.equal((await s.call('GET', 'summary')).status, 200); assert.equal((await mine('GET', 'devices')).j.shared.here, undefined);
+});
+
+test('the shared token alone can be stopped, and a database that is away signs nobody out', async () => {
+  const { s, get } = await start(), mine = (await s.call('POST', 'devices/own', {})).j.token, as = { token: mine };
+  assert.equal((await s.call('DELETE', 'devices?id=shared', undefined, as)).status, 200); assert.equal((await s.call('GET', 'config')).status, 401); assert.equal((await s.call('GET', 'config', undefined, as)).status, 200);
+  const other = await start(), own = { token: (await other.s.call('POST', 'devices/own', {})).j.token };
+  other.s.before = sql => { if (/'auth'|key = \?/.test(sql)) throw new Error('D1_ERROR: Network connection lost.'); };
+  for (const [m, p] of [['GET', 'summary'], ['GET', 'devices'], ['DELETE', 'devices?id=me'], ['GET', 'setup']]) assert.equal((await other.s.call(m, p, undefined, own)).status, 503, `${m} ${p}`);
+  other.s.before = undefined; assert.equal((await other.s.call('GET', 'config', undefined, own)).status, 200);
+  // "last used" can't be written: the answer comes all the same
+  setClock(`${TODAY}T14:00:00Z`); other.s.before = sql => { if (/^\s*UPDATE kv SET value = json_set/.test(sql)) throw new Error('D1_ERROR: Network connection lost.'); };
+  assert.equal((await other.s.call('GET', 'config', undefined, own)).status, 200);
+  void get;
+});
+
+test('what a device is called', () => {
+  for (const [agent, name] of [[IPHONE, 'iPhone'], [`${IPHONE.replace(' Mobile', ' Version/26.0 Mobile')} Safari/604.1`, 'Safari on iPhone'], [`${IPHONE.replace(' Mobile', ' CriOS/140.0 Mobile')} Safari/604.1`, 'Chrome on iPhone'], [CHROME, 'Chrome on Linux'],
+    [CHROME.replace('X11; Linux x86_64', 'Windows NT 10.0; Win64; x64') + ' Edg/140.0', 'Edge on Windows'], [CHROME.replace('X11; Linux x86_64', 'Linux; Android 15; K'), 'Chrome on Android'],
+    ['Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 'Firefox on Linux'], ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', 'Safari on Mac'],
+    ['Scriptable/1.7 CFNetwork/3826.600 Darwin/24.6.0', undefined], ['node', undefined], ['', undefined]] as const) assert.equal(deviceName(agent), name);
+});
+
 test('fifty devices at most: the oldest is signed out', async () => {
   const { s } = await start({ password: PASSWORD }), first = (await s.call('POST', 'setup', { password: PASSWORD }, { token: '' })).j.token;
   const more = await Promise.all(Array.from({ length: 50 }, () => s.call('POST', 'setup', { password: PASSWORD }, { token: '' }).then(r => r.j.token)));
@@ -464,7 +541,7 @@ test('a copy from anywhere adds no way in, and a damaged one is refused whole', 
   const a = await lived(), copy = await copyOf(a.get), b = await start({ cards: false }), before = stored(b.s);
   const evil = { ...copy, kv: [...copy.kv, ['auth', '{"tokens":[{"hash":"x"}]}'], ['phone', '{"key":"x"}'], ['deployHook', '"x"'], ['pair:x', '99999999999999'], ['count:all', '-5'], ['cache:summary', '{}']] as Copy['kv'] };
   await send(b.s, evil); assert.equal((await commit(b.s, evil)).status, 200); assert.equal(stored(b.s), stored(a.s));
-  assert.ok(!b.s.sql('SELECT key, value FROM kv').some(r => ['auth', 'phone', 'deployHook', 'pair:x'].includes(r.key) || r.value === '-5'));
+  assert.ok(!b.s.sql('SELECT key, value FROM kv').some(r => ['phone', 'deployHook', 'pair:x'].includes(r.key) || r.value === '-5' || (r.key === 'auth' && JSON.parse(r.value).tokens.length)));
   // values of the right kind that would stop every screen: an id that isn't a name, a plan of a billion months
   for (const change of [(v: any) => { v.config.accounts[0].id = '__proto__'; }, (v: any) => { v.state.creditPlans = [{ merchant: 'Sofa', total: 100, monthly: 1, months: 1e9, billed: 0, remaining: 100, first: '2026-07' }]; }]) {
     const v = Object.fromEntries(copy.kv.map(([k, x]) => [k, JSON.parse(x)])); change(v); const k = { ...copy, kv: Object.entries(v).map(([n, x]) => [n, JSON.stringify(x)]) as Copy['kv'] };

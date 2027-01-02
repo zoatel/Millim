@@ -8,7 +8,7 @@ const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string
 Object.assign(globalThis, { localStorage: store, sessionStorage: store, location: { hash: '#/people', reload: () => away.push('reload') },
   addEventListener: bus.addEventListener.bind(bus), removeEventListener: bus.removeEventListener.bind(bus), dispatchEvent: bus.dispatchEvent.bind(bus) });
 const load = (f: string) => import(new URL(`../web/src/${f}`, import.meta.url).href);
-const { api, checkToken, loaded, openLast } = await load('api.ts'), { wholeSigned } = await load('format.ts');
+const { api, checkToken, clearToken, loaded, openLast, ownToken, setToken, signOut } = await load('api.ts'), { wholeSigned } = await load('format.ts');
 
 type Answer = { status?: number; body: string };
 let answers: (() => Answer | Promise<Answer>)[] = [], asked = 0;
@@ -43,7 +43,7 @@ test('the server away keeps you signed in and says so; only a refused token sign
   await assert.rejects(api('people'), { status: 503, message: words });
   await assert.rejects(api('people', { body: {} }), { status: 502, message: /isn't working right now/ });
   assert.equal(kept.get('millim.token'), 'test'); assert.deepEqual(away, []);
-  const about = ['millim.token', 'millim.last', 'millim.config', 'millim.setup', 'millim.setup.files'];   // a setup that wasn't finished holds statements
+  const about = ['millim.token', 'millim.own', 'millim.last', 'millim.config', 'millim.setup', 'millim.setup.files'];   // a setup that wasn't finished holds statements
   for (const k of about.slice(1)) kept.set(k, '{}');
   answers = [() => ({ status: 401, body: '{"error":"unauthorized"}' })];
   await assert.rejects(api('people'), { status: 401 });
@@ -51,6 +51,20 @@ test('the server away keeps you signed in and says so; only a refused token sign
   // signing in: nobody knows whether a token is right while the server is away
   answers = [() => ({ status: 503, body: '{}' }), () => ({ status: 401, body: '{}' }), () => ({ body: '{}' })];
   await assert.rejects(checkToken('x')); assert.equal(await checkToken('x'), false); assert.equal(await checkToken('x'), true);
+});
+
+test('a token of its own: asked for once, kept when it comes, and never in the way', async () => {
+  const sent: string[] = [], says = (body: string, status = 200) => () => { sent.push(kept.get('millim.token')!); return { status, body }; };
+  kept.clear(); await ownToken(); assert.deepEqual(sent, []);   // not signed in
+  setToken('shared'); answers = [says('{"error":"away"}', 503), says('{"token":"mine"}')];
+  await assert.rejects(ownToken()); assert.deepEqual([kept.get('millim.token'), kept.has('millim.own')], ['shared', false]);   // the next start asks again
+  await ownToken(); assert.equal(kept.get('millim.token'), 'mine'); await ownToken(); assert.deepEqual(sent, ['shared', 'shared']);
+  setToken('from a QR code'); assert.ok(!kept.has('millim.own')); answers = [says('{}')]; await ownToken(); assert.equal(kept.get('millim.token'), 'from a QR code'); await ownToken();
+  answers = [says('{"token":"new"}')]; await ownToken(true); assert.equal(kept.get('millim.token'), 'new');   // a phone was lost
+  // signed out while it was asked for: it stays signed out
+  answers = [() => { clearToken(); return { body: '{"token":"late"}' }; }]; await ownToken(true); assert.ok(!kept.has('millim.token'));
+  // signing out works without a connection too
+  setToken('mine'); answers = [() => { throw new TypeError('offline'); }]; await signOut(); assert.ok(!kept.has('millim.token')); assert.deepEqual(away, ['reload']);
 });
 
 test('two changes that collide: the screen behind loads again', async () => {

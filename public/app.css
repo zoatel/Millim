@@ -245,7 +245,7 @@ button.tx.picked .ic { background: var(--primary); color: var(--primary-ink); }
 .owe-list li { display: flex; align-items: center; gap: 12px; min-height: 52px; border-top: 1px solid var(--rule); }
 .owe-list li:first-child { border-top: 0; }
 .owe-list .tx-main { flex: 1; }
-.owe-list .tx-main .sub, .owe-list .tx-main .name { white-space: normal; }
+:is(.owe-list, .device-list) .tx-main :is(.sub, .name) { white-space: normal; }
 .owe-list.paid .num { color: var(--muted); }
 
 .choice-list { display: flex; flex-direction: column; gap: 8px; }

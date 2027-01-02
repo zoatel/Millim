@@ -51,7 +51,7 @@ async function numbers() {
   // no token, but numbers from today: the iPhone is probably locked, and it will find it next time
   if (!token || !API) return API && last && Date.now() - last.at < 864e5 ? { d: last.d, old: { why: '', at: last.at } } : RUN;
   const { status, data } = await ask('/api/summary', token);
-  if (status === 401) return SIGNED_OUT;
+  if (status === 401) { try { fm.remove(KEPT); } catch (e) { /* there were none */ } return SIGNED_OUT; }   // signed out from another device: the last numbers go too
   if (status === 200 && readable(data)) { try { fm.writeString(KEPT, JSON.stringify(data)); } catch (e) { /* no room: it's only for later */ } return { d: data }; }
   if (status === 200 && data) return OUTDATED;
   const why = status ? 'No answer' : 'Offline';

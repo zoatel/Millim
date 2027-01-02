@@ -72,6 +72,7 @@ test('without an answer it shows the last numbers and when they are from, on the
 test('a token that is refused is not "offline", and a tap opens the script that asks for a new one', async () => {
   const d = await answer(usual);
   for (const f of ALL) { const w = await drawn(phone({ error: 'unauthorized' }, { status: 401, files: kept(d, 1) }), f); assert.match(words(w).join(' '), /Open Scriptable/, f); assert.doesNotMatch(words(w).join(' '), /340|Offline/); assert.equal(w.url, 'scriptable:///run/Millim'); }
+  const lost = phone({ error: 'unauthorized' }, { status: 401, files: kept(d, 1) }); await drawn(lost, 'small'); assert.equal(lost.files!.size, 0);   // signed out from another device: no last numbers without a connection either
   assert.equal((await drawn(phone(d), 'small')).url, 'https://millim.test');
   assert.match(await says(phone(d, { keychain: new Map() }), 'small'), /Open Scriptable/);
   assert.match(await says(phone(d, { keychain: new Map(), files: kept(d, 2) }), 'small'), /340/);   // the Keychain is closed while the iPhone is locked: not a reason to forget today

@@ -2,7 +2,7 @@
 import { Fragment, render, type ComponentChildren } from 'preact';
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks';
 import { ChartColumn, CreditCard, ChevronLeft, FileText, Gauge, Inbox, LayoutDashboard, List, Repeat, Settings as Gear, Store, TrendingUp, UsersRound } from 'lucide-preact';
-import { allLoaded, api, forget, getToken, openLast, setToken, type Summary } from './api.ts';
+import { allLoaded, api, forget, getToken, openLast, ownToken, setToken, type Summary } from './api.ts';
 import { go, jump, useRoute } from './nav.ts';
 import { NavButton } from './navButton.tsx';
 import { ErrorLine, useApi } from './ui.tsx';
@@ -248,6 +248,7 @@ function Root() {
       useConfig(c);
       if (changed) { localStorage.setItem('millim.config', fresh); refreshAll(); }
       setScreen(isSetUp(c) ? 'app' : 'setup');
+      ownToken().catch(() => {});
     }).catch(() => { if (getToken()) setScreen(isSetUp() ? 'app' : 'lost'); }); // offline: keep the last copy
   };
   useEffect(start, []);

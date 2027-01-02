@@ -73,7 +73,8 @@ bank's are saved. Codes, ads and chats are thrown away.
 **Where it's kept:** in a database in your own Cloudflare account, and nowhere else.
 
 - **Statements** are read on your device. The PDF isn't uploaded; only its transactions are saved.
-- **Signing in:** each device gets its own key, and five wrong passwords lock signing in for 15 minutes.
+- **Signing in:** each device gets its own key, and five wrong passwords lock signing in for 15 minutes. **Settings →
+  Signed-in devices** lists them, and signs any of them out.
 - **Prices,** if you add investments, come from TradingView, and what shops in Egypt pay for gold from
   [Gramaty](https://gramaty.app/prices). Only the names of what you hold are sent, never how much of it you have.
 - **People's names** from your transfers never leave your Millim. Your own device works out who's who.
@@ -118,6 +119,10 @@ update from Settings.
   build history** in Cloudflare: if the build failed, open it to see why, and choose **Retry build**.
 - **You forgot the password.** In Cloudflare, open your Millim's **Settings → Variables and Secrets**, give `SETUP_PASSWORD`
   a new value, and deploy. Your data and signed-in devices stay.
+- **You lost your phone.** On any other device signed in to your Millim, open **Settings → Signed-in devices → Lost a
+  phone?** Everything else is signed out, and the lost phone's widget and shortcut stop. What was already on its screen stays
+  there until it's online again. No other device? Sign in on a computer with your password first. If the password was saved on
+  the lost phone, change it too, as above.
 - **No notification after a payment.** See [the iPhone guide](docs/iphone-setup.md#when-something-doesnt-work).
 - **A statement is refused.** Millim says why: it only uses one that matches the bank's own totals. Download it again from
   CIB Online Banking. If it's refused again, tap **Help Millim read this** under the file, and send the report.

@@ -68,6 +68,11 @@ try {
   ok('...signs in one device, even when used twice at once', twice.filter(x => x.j.token).length === 1 && twice.some(x => x.status === 403), twice);
   const phoneToken = twice.find(x => x.j.token)?.j.token; r = await call('GET', 'summary', undefined, phoneToken); ok('...which can then open Millim', r.status === 200, r);
   ok('...and the code is spent', (await call('GET', 'pair')).j.open === false); r = await call('GET', 'summary', undefined, code); ok('the code is not a token', r.status === 401, r);
+  const list = (await call('GET', 'devices')).j, second = (await call('GET', 'devices', undefined, phoneToken)).j.devices.find((d: any) => d.here)?.id;
+  ok('both devices are listed', list.devices.length === 2 && list.devices[0].here === true && list.shared === null && list.password === true, list);
+  r = await call('DELETE', `devices?id=${second}`); ok('one is signed out from the other', r.status === 200 && (await call('GET', 'summary', undefined, phoneToken)).status === 401 && (await call('GET', 'summary')).status === 200, r);
+  const was = token, mine = (await call('GET', 'phone')).j.link.split('/').at(-1); token = (await call('POST', 'devices/own', { fresh: true })).j.token; r = await call('POST', 'devices/lost', {});
+  ok('a lost phone: everything else stops', r.status === 200 && (await call('GET', 'summary', undefined, was)).status === 401 && (await call('POST', `sms/${mine}`, {}, '')).status === 401 && (await call('GET', 'devices')).j.devices.length === 1, r);
   r = await call('POST', 'settings', { salary: 10000 }); ok('salary saved', r.j.policy?.salary === 10000, r);
   r = await call('POST', 'review', { date: `${day}T08:30`, amount: 40, category: 'Food & Drinks' }); ok('a review choice saved', r.j.ok, r);
   // places: branch numbers are one place, several named at once, and one kept apart
